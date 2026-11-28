@@ -108,11 +108,51 @@ def video_info(path: str | Path) -> dict:
         cap.release()
 
 
-def normalize_video(src: Path, dest: Path, max_side: int = 960) -> dict:
-    # 全コマをRAMへ保持せず、向き・サイズ・フレームレートを先に統一する。
-    scale = f"scale=w='min({max_side},iw)':h='min({max_side},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
-    run_ffmpeg(["-i", src, "-map", "0:v:0", "-vf", scale + ",fps='min(source_fps,60)'", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-threads", "2", dest])
+VIDEO_FPS_FILTER = "fps='min(source_fps,60)':start_time=0"
+
+
+def normalize_video(src: Path, dest: Path, max_side: int | None = 960) -> dict:
+    filters = VIDEO_FPS_FILTER
+    pixel_format = "yuv444p"
+    if max_side is not None:
+        scale = f"scale=w='min({max_side},iw)':h='min({max_side},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
+        filters = scale + "," + filters
+        pixel_format = "yuv420p"
+    run_ffmpeg(["-i", src, "-map", "0:v:0", "-vf", filters, "-an", "-c:v", "libx264",
+                "-preset", "veryfast", "-crf", "20", "-pix_fmt", pixel_format, "-movflags",
+                "+faststart", "-threads", "2", dest])
     return video_info(dest)
+
+
+def prepare_original_export(job: dict, uploaded=None) -> tuple[Path, dict]:
+    folder = Path(job["folder"])
+    normalized = folder / "original_for_export.mp4"
+    if normalized.is_file():
+        return normalized, video_info(normalized)
+
+    temporary_source = None
+    try:
+        source = next(folder.glob("source.*"), None) if not job.get("original_sha256") else None
+        if source is None and uploaded is None:
+            raise ValueError("解析に使った動画と同じ元動画を選んでください。")
+        if source is None:
+            buffer = uploaded.getbuffer()
+            if hashlib.sha256(buffer).hexdigest() != job.get("original_sha256"):
+                raise ValueError("解析に使った元動画と一致しません。縮小して送信したときと同じファイルを選んでください。")
+            temporary_source = source = folder / "original_upload"
+            source.write_bytes(buffer)
+        info = normalize_video(source, normalized, None)
+        analysis = job["info"]
+        if (not math.isclose(info["fps"], analysis["fps"], abs_tol=.01)
+                or info["frames"] != analysis["frames"]):
+            raise ValueError("元動画と解析用動画のコマが一致しないため、縮小版で保存してください。")
+        return normalized, info
+    except Exception:
+        normalized.unlink(missing_ok=True)
+        raise
+    finally:
+        if temporary_source is not None:
+            temporary_source.unlink(missing_ok=True)
 
 
 def ensure_model() -> Path:
@@ -909,44 +949,64 @@ def pause_plan(job: dict, durations: dict[str, float]) -> dict[int, list[tuple[s
     return plan
 
 
-def export_video(job: dict, cfg: dict, durations: dict[str, float], custom_positions: list, progress=None) -> Path:
-    plan=pause_plan(job,durations)
+def export_video(job: dict, cfg: dict, durations: dict[str, float], custom_positions: list,
+                 progress=None, original: tuple[Path, dict] | None = None) -> Path:
+    plan = pause_plan(job, durations)
     notes = job.get("phase_notes", {})
     note_positions = job.get("phase_note_positions", {})
     note_styles = job.get("phase_note_styles", {})
-    folder=Path(job["folder"])/"output";folder.mkdir(exist_ok=True)
-    raw,final=folder/(uuid.uuid4().hex+"_raw.mp4"),folder/(uuid.uuid4().hex+"_analyzed.mp4")
-    info=job["info"]
-    writer=cv2.VideoWriter(str(raw),cv2.VideoWriter_fourcc(*"mp4v"),info["fps"],(info["width"],info["height"]))
-    if not writer.isOpened(): raise RuntimeError("動画の書き出しを開始できませんでした。")
-    cap=cv2.VideoCapture(job["path"])
-    completed=False
+    folder = Path(job["folder"]) / "output"
+    folder.mkdir(exist_ok=True)
+    final = folder / (uuid.uuid4().hex + "_analyzed.mp4")
+    path, info = original or (job["path"], job["info"])
+    width, height = info["width"], info["height"]
+    pixel_format = "yuv444p" if width % 2 or height % 2 else "yuv420p"
+    # Keep frame indices and normalized annotation coordinates from the analysis job.
+    cap = cv2.VideoCapture(str(path))
+    args = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "rawvideo", "-pix_fmt", "bgr24", "-video_size", f"{width}x{height}",
+            "-framerate", str(info["fps"]), "-i", "pipe:0", "-an", "-c:v", "libx264",
+            "-preset", "veryfast", "-crf", "20", "-pix_fmt", pixel_format, "-movflags",
+            "+faststart", "-threads", "2", str(final)]
     try:
-        for i in range(info["frames"]):
-            ok,frame=cap.read()
-            if not ok: raise ValueError("元動画の途中を読み取れませんでした。別の動画でお試しください。")
-            image=draw_annotations(frame,primitives_for(job,i,cfg,None,custom_positions))
-            writer.write(image)
-            for code, hold_frames in plan.get(i,[]):
-                paused=draw_annotations(frame,primitives_for(job,i,cfg,code,custom_positions),
-                                        code,sportsbox_overlay(job,code),phase_note=notes.get(code, ""),
-                                        note_position=note_positions.get(code, DEFAULT_PHASE_NOTE_POSITION),
-                                        note_style=note_styles.get(code), pelvis_text=pelvis_overlay(job, code))
-                for _ in range(hold_frames):writer.write(paused)
-            if progress and i%10==0:progress((i+1)/info["frames"],f"動画を書き出し中 {i+1}/{info['frames']}")
-        completed=True
-    finally:
-        writer.release();cap.release()
-        if not completed: raw.unlink(missing_ok=True)
-    try:
-        run_ffmpeg(["-i",raw,"-an","-c:v","libx264","-preset","veryfast","-crf","20","-pix_fmt","yuv420p","-movflags","+faststart","-threads","2",final])
+        with tempfile.TemporaryFile() as errors, subprocess.Popen(
+            args, stdin=subprocess.PIPE, stderr=errors,
+        ) as encoder:
+            try:
+                for i in range(info["frames"]):
+                    ok, frame = cap.read()
+                    if not ok or frame.shape[:2] != (height, width):
+                        raise ValueError("書き出し用の動画を読み取れませんでした。")
+                    image = draw_annotations(frame, primitives_for(job, i, cfg, None, custom_positions))
+                    encoder.stdin.write(image.tobytes())
+                    for code, hold_frames in plan.get(i, []):
+                        paused = draw_annotations(
+                            frame, primitives_for(job, i, cfg, code, custom_positions),
+                            code, sportsbox_overlay(job, code), phase_note=notes.get(code, ""),
+                            note_position=note_positions.get(code, DEFAULT_PHASE_NOTE_POSITION),
+                            note_style=note_styles.get(code), pelvis_text=pelvis_overlay(job, code),
+                        ).tobytes()
+                        for _ in range(hold_frames):
+                            encoder.stdin.write(paused)
+                    if progress and i % 10 == 0:
+                        progress((i + 1) / info["frames"], f"動画を書き出し中 {i + 1}/{info['frames']}")
+                encoder.stdin.close()
+                if encoder.wait(timeout=240):
+                    raise BrokenPipeError
+            except BrokenPipeError:
+                errors.seek(0)
+                detail = errors.read().decode("utf-8", errors="replace")[-1800:]
+                raise RuntimeError("動画を書き出せませんでした。 " + detail) from None
+            finally:
+                if encoder.poll() is None:
+                    encoder.kill()
         video_info(final)
         return final
     except Exception:
         final.unlink(missing_ok=True)
         raise
     finally:
-        raw.unlink(missing_ok=True)
+        cap.release()
 
 
 def white_frame_margins(frame: np.ndarray) -> tuple[int, int, int, int]:
@@ -1546,6 +1606,7 @@ MOBILE_UPLOAD_HTML = r"""<!doctype html><html lang="ja"><meta charset="utf-8"><m
 body{margin:0;font-family:Arial,'Yu Gothic',sans-serif;color:#eff7f6}*{box-sizing:border-box}.box{padding:12px;background:#172a30;border:1px solid #41616a;border-radius:8px}button{font:inherit;padding:12px;border:1px solid #41616a;border-radius:6px;background:#223a42;color:#eff7f6;cursor:pointer;margin:4px 4px 4px 0}button:disabled{opacity:.45;cursor:default}#send{background:#68e5bd;color:#102821}#name{margin:10px 0;overflow-wrap:anywhere;font-weight:bold}#status{font-size:14px;line-height:1.6;white-space:pre-wrap}progress{width:100%;height:18px;accent-color:#68e5bd}small{display:block;margin:8px 0;color:#bfd2d4;line-height:1.6}
 </style><div class="box" id="root"><button id="choose">① ファイルから__MEDIA__を選ぶ</button><button id="gallery">__GALLERY__</button><input type="file" id="files" hidden><input type="file" id="videos" accept="__ACCEPT__" hidden><div id="name">__MEDIA__はまだ選ばれていません</div><button id="send" disabled>② __MEDIA__を送信</button><progress id="progress" value="0" max="100"></progress><div id="status" role="status">端末内に保存した__MEDIA__を選んでください（__LIMIT__MBまで）</div><small>__MEDIA__名が出たら「② __MEDIA__を送信」を押してください__AFTER_SEND__</small></div><script>
 const $=id=>document.getElementById(id);let file=null,busy=false,args={},pending=null,picker=false;
+__COMPRESS_JS__
 function post(type,extra={}){window.parent.postMessage({isStreamlitMessage:true,type,...extra},'*');}
 function height(){post('streamlit:setFrameHeight',{height:Math.ceil($('root').getBoundingClientRect().height)+8});}
 function status(t){$('status').textContent=t;height();}
@@ -1554,10 +1615,91 @@ for(const [button,input] of [['choose','files'],['gallery','videos']]){$(button)
 window.addEventListener('focus',()=>{if(picker)setTimeout(()=>{if(picker){picker=false;status('__MEDIA__名がまだ返っていません。「① ファイルから__MEDIA__を選ぶ」で端末内の__MEDIA__を選んでください。');}},2000);});
 function send(value,expected){return new Promise((resolve,reject)=>{let attempts=0;const transmit=()=>{post('streamlit:setComponentValue',{dataType:'json',value});};const timer=setInterval(()=>{if(++attempts>=3){clearInterval(timer);pending=null;reject(Error('応答がありません。アプリを開き直してから、もう一度送信してください。'));}else{status('接続を確認して再送しています…');transmit();}},15000);pending={id:value.id,expected,resolve:()=>{clearInterval(timer);pending=null;resolve();},reject:e=>{clearInterval(timer);pending=null;reject(Error(e));}};transmit();});}
 function read(slice){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('この__MEDIA__を端末から読み出せません。端末内へ保存した__MEDIA__で試してください。'));r.readAsDataURL(slice);});}
-$('send').onclick=async()=>{if(!file||busy)return;const chosen=file,id=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);busy=true;controls();try{status('送信を開始しています…');await send({kind:'begin',id,name:chosen.name,size:chosen.size},0);let seq=0;for(let offset=0;offset<chosen.size;offset+=262144){const end=Math.min(chosen.size,offset+262144),data=await read(chosen.slice(offset,end));status('__MEDIA__を送信中… '+Math.floor(offset/chosen.size*100)+'%');await send({kind:'chunk',id,seq,data},seq+1);seq++;$('progress').value=Math.round(end/chosen.size*100);}status('受信完了__AFTER_SEND__');}catch(e){status(e.message);}finally{busy=false;controls();}};
+$('send').onclick=async()=>{if(!file||busy)return;let chosen=file;const id=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);busy=true;controls();try{let originalHash=null;__BEFORE_UPLOAD__
+status('送信を開始しています…');await send({kind:'begin',id,name:chosen.name,size:chosen.size,original_sha256:originalHash},0);let seq=0;for(let offset=0;offset<chosen.size;offset+=262144){const end=Math.min(chosen.size,offset+262144),data=await read(chosen.slice(offset,end));status('__MEDIA__を送信中… '+Math.floor(offset/chosen.size*100)+'%');await send({kind:'chunk',id,seq,data},seq+1);seq++;$('progress').value=Math.round(end/chosen.size*100);}status('受信完了__AFTER_SEND__');}catch(e){status(e.message);}finally{busy=false;controls();}};
 window.addEventListener('message',e=>{if(e.source!==window.parent||e.data.type!=='streamlit:render')return;args=e.data.args||{};if(pending&&args.transfer_id===pending.id){if(args.error)pending.reject(args.error);else if(args.next_seq>=pending.expected)pending.resolve();}if(!file&&args.complete){$('name').textContent='受信済み：'+args.name;$('progress').value=100;status('受信完了__AFTER_SEND__');}height();});
 new ResizeObserver(height).observe($('root'));post('streamlit:componentReady',{apiVersion:1});height();
 </script></html>"""
+
+
+COMPRESS_VIDEO_JS = """
+let prepared = null;
+function compressVideo(source, maxSide) {
+    const workerCode = `
+        self.onmessage = async ({data: {bytes, maxSide}}) => {
+            try {
+                const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+                    byte => byte.toString(16).padStart(2, '0')).join('');
+                const core = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core';
+                importScripts(core + '.js');
+                const wasmURL = core + '.wasm';
+                const ffmpeg = await createFFmpegCore({
+                    mainScriptUrlOrBlob: core + '.js#' + btoa(JSON.stringify({wasmURL})),
+                });
+                ffmpeg.FS.writeFile('input', new Uint8Array(bytes));
+                const scale = "scale=w='min(" + maxSide + ",iw)':h='min(" + maxSide +
+                    ",ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+                ffmpeg.setProgress(({progress}) => postMessage({progress}));
+                const result = ffmpeg.exec('-loglevel', 'error', '-i', 'input', '-map', '0:v:0',
+                    '-vf', scale + "," + __FPS_FILTER__, '-an', '-t', '61', '-c:v', 'libx264',
+                    '-preset', 'ultrafast', '-crf', '25', '-pix_fmt', 'yuv420p',
+                    '-movflags', '+faststart', '-threads', '1', 'output.mp4');
+                if (result !== 0) throw new Error('変換に失敗しました。');
+                const output = ffmpeg.FS.readFile('output.mp4');
+                postMessage({output, hash}, [output.buffer]);
+            } catch (error) {
+                postMessage({error: String(error)});
+            }
+        };
+    `;
+    return new Promise(async (resolve, reject) => {
+        let worker, url, timeout;
+        function finish(callback, value) {
+            clearTimeout(timeout);
+            if (worker) worker.terminate();
+            if (url) URL.revokeObjectURL(url);
+            callback(value);
+        }
+        try {
+            url = URL.createObjectURL(new Blob([workerCode], {type: 'text/javascript'}));
+            worker = new Worker(url);
+            timeout = setTimeout(() => finish(reject, Error('縮小に時間がかかっています。')), 180000);
+            worker.onerror = () => finish(reject, Error('端末での縮小を開始できませんでした。'));
+            worker.onmessage = ({data}) => {
+                if (data.error) finish(reject, Error('端末で動画を縮小できませんでした。'));
+                else if (data.output) finish(resolve, data);
+                else if (Number.isFinite(data.progress)) {
+                    status('端末で動画を縮小中… ' + Math.round(Math.max(0, Math.min(1, data.progress)) * 100) + '%');
+                }
+            };
+            const bytes = await source.arrayBuffer();
+            worker.postMessage({bytes, maxSide}, [bytes]);
+        } catch (error) {
+            finish(reject, error);
+        }
+    });
+}
+"""
+
+COMPRESS_BEFORE_UPLOAD = r"""
+const maxSide = args.max_side;
+if (!prepared || prepared.source !== file || prepared.maxSide !== maxSide) {
+    status('端末で動画を縮小しています… 初回は変換機能の読み込みに時間がかかります。');
+    try {
+        const {output, hash} = await compressVideo(file, maxSide);
+        prepared = {source: file, maxSide, output, hash};
+    } catch (error) {
+        throw Error(error.message + ' 「通常」または「Android向け（分割送信）」をお試しください。');
+    }
+}
+if (prepared.output.byteLength >= file.size) {
+    throw Error('この動画はすでに軽いため、縮小版のほうが小さくなりませんでした。「通常」または「Android向け（分割送信）」をお選びください。');
+}
+chosen = new File([prepared.output], file.name.replace(/\.[^.]+$/, '') + '.mp4', {type: 'video/mp4'});
+originalHash = prepared.hash;
+$('name').textContent = file.name + '（' + (file.size / 1048576).toFixed(1) + ' MB → ' +
+    (chosen.size / 1048576).toFixed(1) + ' MB）';
+"""
 
 
 def accept_mobile_upload(state: dict, event, size_limit_mb: int) -> bool:
@@ -1570,7 +1712,13 @@ def accept_mobile_upload(state: dict, event, size_limit_mb: int) -> bool:
         size=event.get("size");name=event.get("name")
         if not isinstance(size,int) or isinstance(size,bool) or not 0<size<=size_limit_mb*1024*1024:return False
         if not isinstance(name,str) or not 0<len(name)<=512:return False
-        state.clear();state.update(id=transfer_id,name=name,size=size,data=bytearray(),next_seq=0,complete=False,error=None)
+        original_hash = event.get("original_sha256")
+        if original_hash is not None and (
+            not isinstance(original_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", original_hash)
+        ):
+            return False
+        state.clear();state.update(id=transfer_id,name=name,size=size,data=bytearray(),next_seq=0,complete=False,error=None,
+                                   original_sha256=original_hash)
         return True
     if kind!="chunk" or state.get("id")!=transfer_id or state.get("error"):return False
     seq=event.get("seq")
@@ -1593,30 +1741,40 @@ class MobileUpload:
         self.size = state["size"]
         self.file_id = state["id"]
         self.data = state["data"]
+        self.original_sha256 = state.get("original_sha256")
 
     def getbuffer(self):
         return memoryview(self.data)
 
 
-def mobile_upload(kind: str, state: dict, key: str) -> MobileUpload | None:
+def mobile_upload(kind: str, state: dict, key: str, *, max_side: int | None = None,
+                  after_send: str | None = None) -> MobileUpload | None:
     image = kind == "image"
     limit = 15 if image else 200
     media = "画像" if image else "動画"
+    send_hint = after_send or ("。下に読み取り結果が表示されます。" if image
+                               else "。下の「動画を読み込んで解析」を押してください。")
+    compress = max_side is not None
     html = (MOBILE_UPLOAD_HTML.replace("__MEDIA__", media)
             .replace("__LIMIT__", str(limit))
             .replace("__GALLERY__", "写真から選ぶ" if image else "写真・動画から選ぶ")
             .replace("__ACCEPT__", "image/*" if image else "video/*")
-            .replace("__AFTER_SEND__", "。下に読み取り結果が表示されます。" if image else "。下の「動画を読み込んで解析」を押してください。"))
+            .replace("__AFTER_SEND__", send_hint)
+            .replace("__COMPRESS_JS__", COMPRESS_VIDEO_JS.replace("__FPS_FILTER__", json.dumps(VIDEO_FPS_FILTER)) if compress else "")
+            .replace("__BEFORE_UPLOAD__", COMPRESS_BEFORE_UPLOAD if compress else ""))
+    if compress:
+        html = html.replace("② 動画を送信", "② 縮小して送信")
     folder = Path(tempfile.gettempdir()) / ("golf_mobile_upload_" + hashlib.sha256(html.encode()).hexdigest()[:16])
     folder.mkdir(exist_ok=True)
     index = folder / "index.html"
     if not index.exists():
         index.write_text(html, encoding="utf-8")
-    component = declare_component(f"golf_mobile_upload_{kind}", path=str(folder))
+    # Streamlit registers a single asset directory per component name.
+    component = declare_component(f"golf_mobile_upload_{kind}_{folder.name.rsplit('_', 1)[-1]}", path=str(folder))
     event = component(
         transfer_id=state.get("id"), next_seq=state.get("next_seq", -1),
         complete=state.get("complete", False), error=state.get("error"),
-        name=state.get("name", ""), key=key, default=None,
+        name=state.get("name", ""), max_side=max_side, key=key, default=None,
     )
     if accept_mobile_upload(state, event, limit):
         st.rerun()
@@ -3071,12 +3229,16 @@ def render_app():
         with st.expander("読み込みの詳細設定"):
             do_ai=st.checkbox("AI骨格解析を行う",value=True)
             max_side=st.selectbox("解析用動画の長辺",[720,960],index=1,format_func=lambda x:f"{x}px")
-            st.caption("元動画のフレームレートを最大60fpsまで保持し、選択した解像度に変換します。")
+            st.caption("解析用動画のフレームレートは最大60fpsです。")
     with upload_area.expander("動画の取り込み", expanded=not bool(st.session_state.get("job"))):
         st.subheader("動画を選ぶ")
         handedness = st.radio("スイングの利き打ち", ["右打ち", "左打ち"], horizontal=True, key="swing_handedness")
-        upload_method=st.radio("動画の取り込み方法",["通常（PCなど）","Android向け（分割送信）"],horizontal=True,key="upload_method")
-        if upload_method=="Android向け（分割送信）":
+        upload_method=st.radio("動画の取り込み方法",["通常（PCなど）","縮小して送信","Android向け（分割送信）"],horizontal=True,key="upload_method")
+        if upload_method == "縮小して送信":
+            st.caption("端末内で縮小版を作り、縮小版だけを送ります。")
+            uploaded = mobile_upload("video", st.session_state.setdefault("compressed_upload_state", {}),
+                                     "compressed_upload_widget", max_side=max_side)
+        elif upload_method=="Android向け（分割送信）":
             uploaded=mobile_upload("video", st.session_state.setdefault("android_upload_state", {}), "android_upload_widget")
         else:
             uploaded=st.file_uploader("動画を選択",type=None,help="ファイル名が出ない場合は、上の「Android向け（分割送信）」を選んでください。")
@@ -3089,7 +3251,15 @@ def render_app():
                 if not re.fullmatch(r"\.[a-z0-9]{1,8}",suffix):suffix=".mp4"
                 source=folder/("source"+suffix)
                 with source.open("wb") as f:f.write(uploaded.getbuffer())
-                path=folder/"working.mp4";info=normalize_video(source,path,max_side)
+                path = folder / "working.mp4"
+                original_hash = getattr(uploaded, "original_sha256", None)
+                if original_hash:
+                    info = video_info(source)
+                    if max(info["width"], info["height"]) > 960 or info["fps"] > 60.01:
+                        raise ValueError("縮小版の解像度またはフレームレートが設定範囲を超えています。")
+                    source.replace(path)
+                else:
+                    info = normalize_video(source, path, max_side)
                 if info["seconds"]>60:raise ValueError("1回のスイングを60秒以内に切り出してから読み込んでください。")
                 poses=[None]*info["frames"]
                 if do_ai:
@@ -3101,6 +3271,8 @@ def render_app():
                         st.warning(f"骨格解析ができませんでした：{exc}\nシャフト・ヒップと手描き線は利用できます。")
                 previous=st.session_state.get("job")
                 st.session_state["job"]=build_job(path, info, poses, folder, uploaded.name, left_handed=handedness == "左打ち")
+                if original_hash:
+                    st.session_state["job"]["original_sha256"] = original_hash
                 st.session_state["active_p"]="P1"
                 st.session_state.pop("restore_view", None)
                 if previous:shutil.rmtree(previous["folder"],ignore_errors=True)
@@ -3309,11 +3481,35 @@ def render_app():
                 st.info("同じコマに設定されたPがあります。各Pの名前を表示して順番に停止します。別の瞬間で止める場合は、上のコマ調整で位置を分けてください。")
         else:
             st.info("停止するPが未選択です。ポーズさせる場合は「動画で止めるP」を選んでください。")
+        export_resolution = st.radio("書き出す動画の解像度", ["解析用の解像度", "元の解像度"],
+                                     horizontal=True, key=f"export_resolution_{job['token']}",
+                                     on_change=clear_outputs)
+        original_upload = None
+        original_ready = True
+        if export_resolution == "元の解像度" and job.get("original_sha256"):
+            if not (Path(job["folder"]) / "original_for_export.mp4").is_file():
+                st.caption("縮小して送信したときと同じ元動画を選んでください。")
+                token = job["token"]
+                if st.checkbox("Android向け分割送信を使用", key=f"original_mobile_{token}"):
+                    original_upload = mobile_upload("video", st.session_state.setdefault(f"original_upload_{token}", {}),
+                                                    f"original_chunks_{token}", after_send="。下の「分析動画を作成」を押してください。")
+                else:
+                    original_upload = st.file_uploader("元動画を選択", key=f"original_file_{token}")
+                original_ready = original_upload is not None
         a,b=st.columns(2)
-        if a.button("分析動画を作成",type="primary",use_container_width=True):
+        if a.button("分析動画を作成",type="primary",use_container_width=True,disabled=not original_ready):
             progress=st.progress(0,text="動画を作成しています…")
             try:
-                job["output_video"]=str(export_video(job,cfg,durations,custom_positions,lambda v,t:progress.progress(v,text=t)))
+                original = None
+                if export_resolution == "元の解像度":
+                    progress.progress(0, text="元の解像度で書き出す準備をしています…")
+                    original = prepare_original_export(job, original_upload)
+                    st.session_state.pop(f"original_upload_{job['token']}", None)
+                output_path = export_video(job, cfg, durations, custom_positions,
+                                           lambda v, t: progress.progress(v, text=t), original=original)
+                job["output_video"] = str(output_path)
+                exported = original[1] if original else job["info"]
+                job["output_resolution"] = [exported["width"], exported["height"]]
                 st.success("動画を作成しました。下のボタンで保存してください。")
             except Exception as exc:st.error(str(exc))
             finally:progress.empty()
@@ -3325,6 +3521,9 @@ def render_app():
         if job.get("output_video"):
             data=Path(job["output_video"]).read_bytes()
             st.video(data)
+            if job.get("output_resolution"):
+                width, height = job["output_resolution"]
+                st.caption(f"書き出し解像度 {width} × {height}")
             st.download_button("分析動画を保存（MP4）",data,name+"_analyzed.mp4","video/mp4",on_click="ignore",use_container_width=True)
             st.caption("分析動画は音声なしです。スマホで保存する場合はダウンロードしたファイルを確認してください。")
         if job.get("output_images"):
