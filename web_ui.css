@@ -1,3 +1,85 @@
+/* Match the canvas even when Community Cloud loads the default Light theme. */
+:root {
+    color-scheme: dark;
+    --golf-bg: #101c21;
+    --golf-panel: #172a30;
+    --golf-control: #223a42;
+    --golf-border: #41616a;
+    --golf-text: #eff7f6;
+    --golf-muted: #bfd2d4;
+    --golf-accent: #68e5bd;
+}
+html, body,
+:is([data-testid="stApp"], [data-testid="stAppViewContainer"], [data-testid="stMain"],
+    [data-testid="stMainBlockContainer"], [data-testid="stHeader"]) {
+    background-color: var(--golf-bg) !important;
+    color: var(--golf-text) !important;
+}
+:is([data-testid="stMain"], [data-testid="stHeader"], [role="dialog"])
+    :is(h1,h2,h3,h4,h5,h6,p,label,summary) {
+    color: var(--golf-text) !important;
+}
+:is([data-testid="stCaptionContainer"], [data-testid="stFileUploaderDropzoneInstructions"], [data-testid="stFileUploaderDropzone"]) :is(p,small,span),
+[data-testid="stCaptionContainer"] {color: var(--golf-muted) !important;}
+:is([data-testid="stMain"], [data-testid="stHeader"], [role="dialog"]) a {
+    color: var(--golf-accent) !important;
+}
+:is([data-testid="stMain"], [data-testid="stSidebar"]) details,
+[data-testid="stExpander"] summary,
+[data-testid="stFileUploaderDropzone"],
+[data-testid="stDialog"] [role="dialog"] {
+    background-color: var(--golf-panel) !important;
+    border-color: var(--golf-border) !important;
+    color: var(--golf-text) !important;
+}
+:is([data-testid="stMain"], [role="dialog"]) button[kind],
+[data-testid="stHeader"] button {
+    background-color: var(--golf-control) !important;
+    border-color: var(--golf-border) !important;
+    color: var(--golf-text) !important;
+}
+:is([data-testid="stMain"], [role="dialog"]) button[kind="primary"] {
+    background-color: var(--golf-accent) !important;
+    border-color: var(--golf-accent) !important;
+    color: #102821 !important;
+}
+:is([data-testid="stMain"], [role="dialog"]) button[kind="primary"] :is(p,span) {
+    color: inherit !important;
+}
+:is([data-testid="stMain"], [role="dialog"]) button[kind]:hover:not(:disabled) {border-color: var(--golf-accent) !important;}
+:is([data-testid="stMain"], [role="dialog"]) button[kind="primary"]:hover:not(:disabled) {
+    background-color: #8af0cf !important;
+}
+:is([data-testid="stMain"], [role="dialog"]) button[kind]:disabled {opacity: .66;}
+:is([data-testid="stMain"], [role="dialog"]) :is([data-baseweb="input"], [data-baseweb="base-input"],
+    [data-baseweb="textarea"], [data-baseweb="select"] > div) {
+    background-color: var(--golf-control) !important;
+    color: var(--golf-text) !important;
+    border-color: var(--golf-border) !important;
+}
+:is([data-testid="stMain"], [role="dialog"]) :is(input:not([type="color"]),textarea, [data-baseweb="select"] span) {
+    color: var(--golf-text) !important;
+}
+:is([data-testid="stMain"], [role="dialog"]) :is(input,textarea)::placeholder {
+    color: var(--golf-muted) !important;
+    opacity: 1;
+}
+[data-baseweb="select"] svg {color: var(--golf-text) !important; fill: currentColor;}
+[data-baseweb="tag"] {background-color: #24564c !important;}
+[data-baseweb="tag"] :is(span,svg) {color: var(--golf-text) !important;}
+[data-baseweb="popover"] > div,
+:is([role="listbox"], [role="menu"], [role="tooltip"], [role="option"], [role="menuitem"]) {
+    background-color: var(--golf-panel) !important;
+    color: var(--golf-text) !important;
+}
+[role="option"]:is(:hover, [aria-selected="true"]), [role="menuitem"]:hover {
+    background-color: var(--golf-control) !important;
+}
+[data-testid="stAlert"] [role="alert"] {background-color: var(--golf-control) !important;}
+[data-testid="stHeader"] svg, [data-testid="stExpander"] summary svg,
+[data-testid="stFileUploaderDropzone"] svg, [data-testid="stDialog"] [role="dialog"] svg {
+    color: var(--golf-muted);
+}
 html, body, [data-testid="stMain"] {overscroll-behavior: none;}
 [data-testid="stMainBlockContainer"] {max-width: 1240px; padding: 2.6rem 1.25rem 3rem;}
 .st-key-ui_upload details, .st-key-ui_controls_panel details, .st-key-ui_export {
