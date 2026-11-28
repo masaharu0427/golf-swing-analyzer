@@ -1,0 +1,53 @@
+html, body, [data-testid="stMain"] {overscroll-behavior: none;}
+[data-testid="stMainBlockContainer"] {max-width: 1240px; padding: 2.6rem 1.25rem 3rem;}
+.st-key-ui_upload details, .st-key-ui_controls_panel details, .st-key-ui_export {
+    border: 1px solid #30474e;
+    border-radius: 12px;
+    background: #172a30;
+}
+.st-key-ui_export {padding: 0.85rem;}
+.st-key-compact_preview, .st-key-compact_preview [data-testid="stVerticalBlock"] {gap: 0.35rem;}
+.st-key-ui_workspace .stButton button, .st-key-ui_upload .stButton button {min-height: 44px;}
+.st-key-ui_workspace .stButton button[kind="primary"], .st-key-ui_upload .stButton button[kind="primary"] {
+    background-color: #68e5bd;
+    color: #102821;
+    border-color: #68e5bd;
+}
+.st-key-ui_workspace .stButton button[kind="primary"]:hover, .st-key-ui_upload .stButton button[kind="primary"]:hover {
+    background-color: #8af0cf;
+    color: #102821;
+}
+@media (max-width: 790px) {
+    [data-testid="stMainBlockContainer"] {padding: 2.5rem 1rem 2rem;}
+    .st-key-ui_workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-ui_preview_panel) {
+        display: flex;
+        flex-direction: column;
+        gap: .75rem;
+    }
+    .st-key-ui_workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-ui_preview_panel)
+    > [data-testid="stColumn"] {flex: 1 1 100%; width: 100%; min-width: 0;}
+}
+@media (pointer: fine) {
+    html, [data-testid="stMain"] {scrollbar-width: auto; scrollbar-color: auto;}
+    html::-webkit-scrollbar, [data-testid="stMain"]::-webkit-scrollbar {width: 22px;}
+    html::-webkit-scrollbar-track:vertical, [data-testid="stMain"]::-webkit-scrollbar-track:vertical {background: #101c21;}
+    html::-webkit-scrollbar-thumb:vertical, [data-testid="stMain"]::-webkit-scrollbar-thumb:vertical {
+        background: #48656c; border: 2px solid #101c21; border-radius: 12px;
+    }
+    html::-webkit-scrollbar-thumb:vertical:hover, [data-testid="stMain"]::-webkit-scrollbar-thumb:vertical:hover {
+        background: #66878e;
+    }
+}
+@media (pointer: coarse) {
+    [data-testid="stMainBlockContainer"] {padding-right: max(2rem, calc(1.6rem + env(safe-area-inset-right)));}
+}
+
+/* Keep each checkbox, color swatch and width selector on one row in the dialog. */
+.st-key-line_popup_rows [data-testid="stHorizontalBlock"] {flex-wrap: nowrap; gap: .45rem;}
+.st-key-line_popup_rows [data-testid="stColumn"] {min-width: 0;}
+.st-key-line_popup_rows [data-testid="stColumn"]:first-child {flex: 1 1 0; width: auto;}
+.st-key-line_popup_rows [data-testid="stColumn"]:nth-child(2) {flex: 0 0 44px; width: 44px;}
+.st-key-line_popup_rows [data-testid="stColumn"]:nth-child(3) {flex: 0 0 94px; width: 94px;}
+.st-key-line_popup_rows [data-testid="stCheckbox"] label {min-height: 40px; align-items: center;}
+.st-key-line_popup_rows [data-testid="stCheckbox"] p {font-size: .86rem; overflow-wrap: anywhere;}
+.st-key-line_popup_rows [data-testid="stVerticalBlock"] {gap: .25rem;}
