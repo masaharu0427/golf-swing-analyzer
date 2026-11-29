@@ -1155,6 +1155,78 @@ def editor_phase_change(job: dict,event,phase: str,frame: int) -> str | None:
     return target
 
 
+PINCH_ZOOM_JS = """
+// Track touch pointers before the one-finger editing handlers see them.
+function bindPinchZoom(canvas, getView, setView, cancelEdit, options = {}) {
+    const touches = new Map();
+    let pinching = false;
+    let previous = null;
+    const listener = {...options, capture: true};
+    function pair() {
+        const [a, b] = touches.values();
+        return a && b ? {
+            x: (a.x + b.x) / 2, y: (a.y + b.y) / 2,
+            distance: Math.hypot(a.x - b.x, a.y - b.y),
+        } : null;
+    }
+    function stop(event) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }
+    canvas.addEventListener("pointerdown", event => {
+        if (event.pointerType !== "touch") return;
+        touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
+        canvas.setPointerCapture(event.pointerId);
+        if (touches.size < 2 && !pinching) return;
+        if (!pinching) cancelEdit();
+        pinching = true;
+        previous = pair();
+        stop(event);
+    }, listener);
+    canvas.addEventListener("pointermove", event => {
+        if (!touches.has(event.pointerId)) return;
+        touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
+        if (!pinching) return;
+        const next = pair();
+        if (next && previous?.distance >= 2 && next.distance >= 2) {
+            const view = getView();
+            const zoom = Math.max(1, Math.min(4, view.zoom * next.distance / previous.distance));
+            const ratio = zoom / view.zoom;
+            const box = canvas.getBoundingClientRect();
+            const centerX = box.left + box.width / 2, centerY = box.top + box.height / 2;
+            // Keep the image point under the moving midpoint.
+            setView({
+                zoom,
+                x: view.x + next.x - centerX - (previous.x - centerX) * ratio,
+                y: view.y + next.y - centerY - (previous.y - centerY) * ratio,
+            });
+        }
+        previous = next;
+        stop(event);
+    }, listener);
+    function end(event) {
+        if (!touches.delete(event.pointerId) || !pinching) return;
+        previous = pair();
+        pinching = touches.size > 0;
+        stop(event);
+    }
+    for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+        canvas.addEventListener(name, end, listener);
+    }
+}
+
+function boundedZoomView(view, canvas, viewport) {
+    const maxX = Math.max(0, (canvas.offsetWidth * view.zoom - viewport.clientWidth) / 2);
+    const maxY = Math.max(0, (canvas.offsetHeight * view.zoom - viewport.clientHeight) / 2);
+    return {
+        zoom: view.zoom,
+        x: Math.max(-maxX, Math.min(maxX, view.x)),
+        y: Math.max(-maxY, Math.min(maxY, view.y)),
+    };
+}
+"""
+
+
 EDITOR_HTML = r"""
 <!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 *{box-sizing:border-box}
@@ -1204,7 +1276,7 @@ input[type=checkbox]{accent-color:var(--mint)}
 <button id="zoomOut" aria-label="縮小">−</button><button id="zoomIn" aria-label="拡大">＋</button><button id="panView" aria-pressed="false">表示位置を移動</button><button id="zoomReset">全体表示</button>
 </div>
 <div class="toolbar"><button data-tool="move" class="active" aria-pressed="true" aria-label="線を動かす" title="線を動かす">✥</button><button data-tool="line" aria-pressed="false" aria-label="直線" title="直線">／</button><button data-tool="arrow" aria-pressed="false" aria-label="矢印線" title="矢印線">→</button><button data-tool="angle" aria-pressed="false" aria-label="角度線" title="角度線">∠</button><button data-tool="circle" aria-pressed="false" aria-label="円" title="円">○</button><button data-tool="free" aria-pressed="false" aria-label="手描き" title="手描き">∿</button></div><div class="tool-options"><input id="color" type="color" value="#ffff00" aria-label="手描きの色"><select id="width" aria-label="手描きの太さ"><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select><select id="dash" aria-label="手描きの線種"><option value="solid">実線</option><option value="dashed">点線</option></select><label><input id="angle" type="checkbox" checked>角度</label><label><input id="bind" type="checkbox" checked>このPのみ</label><button id="undo" aria-label="戻す" title="戻す">↶</button><button id="clear" aria-label="描画を消去" title="描画を消去">⌫</button></div>
-<p class="hint" id="angleHint" hidden></p><div id="saved" role="status">映像を読み込んでいます…</div></div><script>
+<p class="hint">2本指で拡大・縮小と表示位置の移動ができます。</p><p class="hint" id="angleHint" hidden></p><div id="saved" role="status">映像を読み込んでいます…</div></div><script>
 const $=id=>document.getElementById(id),canvas=$('canvas'),ctx=canvas.getContext('2d');let args=null,scene=null,g=null,body=null,shapes=[],tool='move',drag=null,active=null,history=[],lastEvent=null,lastHeight=0;const img=new Image();const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),clone=x=>JSON.parse(JSON.stringify(x));let changedG=false,changedB=false,changedS=false,angleDraft=null;
 const noteImage=new Image();
 let notePosition=null,changedNote=false;
@@ -1361,7 +1433,7 @@ function pos(e){const r=canvas.getBoundingClientRect();return[clamp((e.clientX-r
 function hit(p){const rect=canvas.getBoundingClientRect();const distances=handles().map(h=>({h,d:Math.hypot((h.p[0]-p[0])*rect.width,(h.p[1]-p[1])*rect.height)})).filter(v=>v.d<25).sort((a,b)=>a.d-b.d);if(distances.length)return distances[0].h;
 const candidates=[];if(args.primitives.some(s=>s.id==='hip'))candidates.push({type:'hip',d:Math.abs(g.hip-p[0])*rect.width});if(args.primitives.some(s=>s.id==='shaft')){const[a,b]=g.shaft,dx=(b[0]-a[0])*2.2*rect.width,dy=(b[1]-a[1])*2.2*rect.height,x=(p[0]-a[0])*rect.width,y=(p[1]-a[1])*rect.height,t=clamp((x*dx+y*dy)/(dx*dx+dy*dy||1));candidates.push({type:'shaftMove',d:Math.hypot(x-dx*t,y-dy*t)});}return candidates.filter(v=>v.d<13).sort((a,b)=>a.d-b.d)[0]||null;}
 function translate(pts,delta){const dx=clamp(delta[0],-Math.min(...pts.map(p=>p[0])),1-Math.max(...pts.map(p=>p[0]))),dy=clamp(delta[1],-Math.min(...pts.map(p=>p[1])),1-Math.max(...pts.map(p=>p[1])));return pts.map(p=>[p[0]+dx,p[1]+dy]);}
-let activePointer=null;
+let activePointer=null, touchEdit=null;
 function drawingStyle(){
     return {color:$('color').value,width:Number($('width').value),dash:$('dash').value,
         target_p:$('bind').checked?args.phase:null};
@@ -1391,6 +1463,9 @@ function distance(a,b){
 canvas.addEventListener('pointerdown',e=>{
     if(!args||args.disabled||activePointer!==null||!e.isPrimary||e.button!==0)return;
     activePointer=e.pointerId;
+    if(e.pointerType==='touch'){
+        touchEdit={g:clone(g),body:clone(body),shapes:clone(shapes),notePosition:clone(notePosition),history:history.slice()};
+    }
     const p=pos(e);
     canvas.setPointerCapture(e.pointerId);
     if(panView){panStart=[e.clientX-viewX,e.clientY-viewY];e.preventDefault();return;}
@@ -1431,7 +1506,7 @@ canvas.addEventListener('pointermove',e=>{if(e.pointerId!==activePointer)return;
 if(active){if(active.type==='line'||active.type==='arrow')active.b=p;if(active.type==='circle')active.radius=Math.max(.001,Math.hypot((p[0]-active.center[0])*canvas.width,(p[1]-active.center[1])*canvas.height)/canvas.width);if(active.type==='free'&&active.points.length<5000)active.points.push(p);}render();e.preventDefault();});
 function finishGesture(e){
     if(e.pointerId!==activePointer)return;
-    activePointer=null;
+    activePointer=null;touchEdit=null;
     if(panStart){panStart=null;return;}
     if(drag?.type==='note'){
         if(e.type==='pointerup'){
@@ -1543,10 +1618,8 @@ $('dockFrame').onclick=()=>{
 };
 let zoom=1, viewX=0, viewY=0, panView=false, panStart=null;
 function updateZoom(){
-    const viewport=$('viewport'), maxX=Math.max(0,(canvas.offsetWidth*zoom-viewport.clientWidth)/2);
-    const maxY=Math.max(0,(canvas.offsetHeight*zoom-viewport.clientHeight)/2);
-    viewX=clamp(viewX,-maxX,maxX);
-    viewY=clamp(viewY,-maxY,maxY);
+    const view=boundedZoomView({zoom,x:viewX,y:viewY},canvas,$('viewport'));
+    viewX=view.x;viewY=view.y;
     if(zoom===1){panView=false;viewX=viewY=0;}
     canvas.style.transform=`translate(${viewX}px,${viewY}px) scale(${zoom})`;
     $('panView').setAttribute('aria-pressed',String(panView));
@@ -1560,6 +1633,21 @@ $('zoomIn').onclick=()=>{zoom=Math.min(4,zoom+.5);updateZoom();};
 $('zoomOut').onclick=()=>{zoom=Math.max(1,zoom-.5);updateZoom();};
 $('zoomReset').onclick=()=>{zoom=1;updateZoom();};
 $('panView').onclick=()=>{panView=!panView;updateZoom();};
+__PINCH_ZOOM_JS__
+bindPinchZoom(canvas,()=>({zoom,x:viewX,y:viewY}),view=>{
+    zoom=view.zoom;viewX=view.x;viewY=view.y;updateZoom();
+},()=>{
+    if(touchEdit){
+        ({g,body,shapes,notePosition,history}=touchEdit);
+        touchEdit=null;
+    }
+    activePointer=null;
+    drag=active=panStart=null;
+    changedG=changedB=changedS=changedNote=false;
+    $('saved').textContent='丸・線をドラッグして調整';
+    updateZoom();
+    render();
+});
 new ResizeObserver(updateZoom).observe($('viewport'));
 updatePhaseButtons();
 let scrolledView=null;
@@ -1591,7 +1679,7 @@ if(args.note_image){
 }if(newScene){history=[];angleDraft=null;tool='move';canvas.style.cursor='grab';angleHint();document.querySelectorAll('[data-tool]').forEach(b=>{b.classList.toggle('active',b.dataset.tool==='move');b.setAttribute('aria-pressed',String(b.dataset.tool==='move'));});}canvas.width=args.width;canvas.height=args.height;updateZoom();const src='data:image/jpeg;base64,'+args.image;if(img.src!==src)img.src=src;else render();$('saved').textContent=lastEvent&&args.ack===lastEvent?'変更を反映しました':'丸・線をドラッグして調整';height();});
 new ResizeObserver(height).observe($('root'));window.addEventListener('resize',height);message('streamlit:componentReady',{apiVersion:1});height();
 </script></body></html>
-"""
+""".replace("__PINCH_ZOOM_JS__", PINCH_ZOOM_JS)
 
 
 def editor_component():
@@ -1815,6 +1903,10 @@ def switch_mode(front=False):
     st.session_state["camera_mode"]="front" if front else "back"
     st.session_state["enabled_lines"]=(FRONT_DEFAULT_LINES if front else DEFAULT_LINES)[:]
     clear_outputs()
+
+
+def change_capture_direction():
+    switch_mode(st.session_state["capture_direction"] == "正面撮影")
 
 
 LINE_WIDTHS = [1, 2, 3, 4, 5, 6, 8]
@@ -2850,22 +2942,27 @@ mobile_scrollbar = st.components.v2.component(
 calibration_picker = st.components.v2.component(
     "golf_calibration_picker",
     html="""
-    <canvas aria-label="基準棒の両端を指定する映像"></canvas>
+    <div class="rod-viewport"><canvas aria-label="基準棒の両端を指定する映像"></canvas></div>
     <div class="rod-actions">
+        <button type="button" id="rod-full-view">全体表示</button>
         <button type="button" id="rod-undo">↶ 元に戻す</button>
         <button type="button" id="rod-reset">2点を指定し直す</button>
     </div>
     """,
     css="""
     canvas {display: block; max-width: 100%; height: auto; cursor: crosshair; touch-action: none;}
+    .rod-viewport {width: fit-content; max-width: 100%; overflow: hidden;}
     .rod-actions {display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem;}
     button {font: inherit; color: inherit; background: transparent; border: 1px solid currentColor;
             border-radius: .5rem; padding: .35rem .75rem; min-height: 44px; cursor: pointer;}
     button:disabled {opacity: .45; cursor: default;}
     """,
-    js="""
+    js=PINCH_ZOOM_JS + """
+    const zoomViews = new WeakMap();
     export default function ({parentElement, data, setTriggerValue}) {
         const canvas = parentElement.querySelector("canvas");
+        const viewport = parentElement.querySelector(".rod-viewport");
+        const fullView = parentElement.querySelector("#rod-full-view");
         const undo = parentElement.querySelector("#rod-undo");
         const reset = parentElement.querySelector("#rod-reset");
         const ctx = canvas.getContext("2d");
@@ -2879,6 +2976,19 @@ calibration_picker = st.components.v2.component(
         canvas.height = data.height;
         canvas.style.width = Math.min(760, 620 * data.width / data.height) + "px";
         canvas.style.cursor = points.length === 2 ? "grab" : "crosshair";
+
+        const initialView = {zoom: 1, x: 0, y: 0};
+        const savedView = zoomViews.get(parentElement);
+        let view = savedView?.scene === data.scene ? savedView.view : initialView;
+        function updateView(next) {
+            view = boundedZoomView(next, canvas, viewport);
+            zoomViews.set(parentElement, {scene: data.scene, view});
+            canvas.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.zoom})`;
+            fullView.disabled = view.zoom === 1;
+            redraw();
+        }
+        fullView.addEventListener("click", () => updateView(initialView), options);
+        bindPinchZoom(canvas, () => view, updateView, () => cancelDrag(), options);
 
         function redraw() {
             const {width, height} = canvas.getBoundingClientRect();
@@ -2978,7 +3088,7 @@ calibration_picker = st.components.v2.component(
         }, options);
 
         function cancelDrag(event) {
-            if (gesture?.id !== event.pointerId) return;
+            if (!gesture || (event && gesture.id !== event.pointerId)) return;
             points = gesture.initial;
             gesture = null;
             canvas.style.cursor = points.length === 2 ? "grab" : "crosshair";
@@ -2991,8 +3101,9 @@ calibration_picker = st.components.v2.component(
         undo.addEventListener("click", () => send("undo"), options);
         reset.addEventListener("click", () => send("reset"), options);
 
-        const observer = new ResizeObserver(redraw);
-        observer.observe(canvas);
+        const observer = new ResizeObserver(() => updateView(view));
+        observer.observe(viewport);
+        updateView(view);
         image.onload = redraw;
         image.src = data.image;
         return () => {
@@ -3106,7 +3217,7 @@ def render_pelvis_measurement(job: dict, code: str) -> None:
     prompts = ["映像上で棒の片端をクリックまたはタップしてください。",
                "もう片方の端を指定してください。1点目はドラッグで動かせます。",
                "黄色い点をドラッグして微調整できます。直前の操作は「元に戻す」で取り消せます。"]
-    st.caption(prompts[len(points)])
+    st.caption(prompts[len(points)] + " 2本指で拡大・縮小と表示位置の移動ができます。")
     try:
         image = read_frame(job["path"], frame)
     except ValueError as exc:
@@ -3119,7 +3230,7 @@ def render_pelvis_measurement(job: dict, code: str) -> None:
     picker_key = f"rod_picker_{token}_{frame}"
     calibration_picker(
         key=picker_key,
-        data={"width": width, "height": height, "frame": frame, "points": points,
+        data={"scene": picker_key, "width": width, "height": height, "frame": frame, "points": points,
               "can_undo": bool(calibration.get("point_history")),
               "image": "data:image/jpeg;base64," + base64.b64encode(jpg).decode("ascii")},
         on_selection_change=lambda: store_calibration_points(picker_key, token, frame),
@@ -3214,10 +3325,7 @@ def render_app():
         revision = st.session_state.get("line_popup_revision", 0) + 1
         st.session_state["line_popup_revision"] = revision
         line_settings_dialog(available, revision)
-    with controls_panel.expander("撮影方向・表示ライン", expanded=not bool(st.session_state.get("job"))):
-        a,b=st.columns(2)
-        a.button("後方撮影",on_click=switch_mode,args=(False,),use_container_width=True)
-        b.button("正面撮影",on_click=switch_mode,args=(True,),use_container_width=True)
+    with controls_panel.expander("表示ライン", expanded=not bool(st.session_state.get("job"))):
         st.button("標準の線に戻す", on_click=switch_mode, args=(not rear_mode,))
         st.caption("線はプレビュー上の丸、またはシャフト・ヒップの線をドラッグして動かせます。")
         if st.session_state["camera_mode"]=="back":
@@ -3232,8 +3340,11 @@ def render_app():
             st.caption("解析用動画のフレームレートは最大60fpsです。")
     with upload_area.expander("動画の取り込み", expanded=not bool(st.session_state.get("job"))):
         st.subheader("動画を選ぶ")
-        handedness = st.radio("スイングの利き打ち", ["右打ち", "左打ち"], horizontal=True, key="swing_handedness")
-        upload_method=st.radio("動画の取り込み方法",["通常（PCなど）","縮小して送信","Android向け（分割送信）"],horizontal=True,key="upload_method")
+        st.radio("撮影方向", ["正面撮影", "後方撮影"], index=int(rear_mode), horizontal=True,
+                 label_visibility="collapsed", key="capture_direction", on_change=change_capture_direction)
+        handedness = st.radio("利き打ち", ["右打ち", "左打ち"], horizontal=True,
+                              label_visibility="collapsed", key="swing_handedness")
+        upload_method=st.radio("動画の取り込み方法",["縮小して送信","通常（PCなど）","Android向け（分割送信）"],horizontal=True,key="upload_method")
         if upload_method == "縮小して送信":
             st.caption("端末内で縮小版を作り、縮小版だけを送ります。")
             uploaded = mobile_upload("video", st.session_state.setdefault("compressed_upload_state", {}),
