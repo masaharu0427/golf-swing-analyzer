@@ -55,7 +55,7 @@ DEFAULT_TARGET_SIDE = "右"
 FRONT_ONLY_LINES = ("right_leg_outer", "right_knee_circle", "left_knee_circle")
 DEFAULT_LINES = ["head", "spine", "shoulders", "shaft", "hip", *REAR_ONLY_LINES, "pelvis_circle"]
 FRONT_DEFAULT_LINES = ["tilt", "shoulders", "ankles", "pelvis_circle"]
-SHOULDER_POSITIONS = {"front": ["P1", "P7"], "back": ["P4", "P8", "P9"]}
+SHOULDER_POSITIONS = {"front": ["P1", "P7"], "back": ["P1", "P7"]}
 PELVIS_RANGES = {
     "male": {
         "P2": (-3.3, 0.3), "P3": (-4.3, 0.3), "P4": (-2.5, 2.5),
@@ -815,12 +815,45 @@ def phase_note_overlay(note: str, frame_size: tuple[int, int],
     return overlay
 
 
+def pelvis_text_overlay(pelvis_text: list[tuple[str, str]], frame_size: tuple[int, int]) -> Image.Image:
+    w, h = frame_size
+    size = max(8, min(max(15, round(h * .028)), w // 17))
+    font = pil_font(size)
+    stroke = max(1, round(size * .08))
+    pad = max(3, round(size * .25))
+    draw = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    text = "".join(part for part, _ in pelvis_text)
+    left, top, right, bottom = draw.textbbox((0, 0), text, font=font, stroke_width=stroke)
+    left, top = math.floor(left), math.floor(top)
+    right, bottom = math.ceil(right), math.ceil(bottom)
+    overlay = Image.new("RGBA", (right - left + 2 * pad, bottom - top + 2 * pad), (0, 0, 0, 166))
+    draw = ImageDraw.Draw(overlay)
+    x = pad - left
+    for part, color in pelvis_text:
+        draw.text((x, pad - top), part, fill=color, font=font, stroke_width=stroke, stroke_fill="black")
+        x += draw.textlength(part, font=font)
+    overlay.thumbnail(frame_size, Image.Resampling.LANCZOS)
+    return overlay
+
+
+def default_pelvis_position(frame_size: tuple[int, int], overlay_size: tuple[int, int]) -> list[float]:
+    # 従来どおり左上（ポジション名の下）に置く位置を、移動範囲に対する割合で返す。
+    w, h = frame_size
+    size = max(8, min(max(15, round(h * .028)), w // 17))
+    margin = max(6, round(size * .65))
+    x = margin - max(3, round(size * .25))
+    y = 12 + round(max(22, round(36 * h / 1080)) * 1.25)
+    travel_x, travel_y = max(0, w - overlay_size[0]), max(0, h - overlay_size[1])
+    return [min(1., x / travel_x) if travel_x else 0., min(1., y / travel_y) if travel_y else 0.]
+
+
 def draw_annotations(frame: np.ndarray, shapes: list, label: str | None = None,
                      sportsbox: list[list[list[tuple[str, str]]]] | None = None,
                      phase_note: str = "",
                      note_position: tuple[float, float] | list[float] = DEFAULT_PHASE_NOTE_POSITION,
                      note_style: dict | None = None,
-                     pelvis_text: list[tuple[str, str]] | None = None) -> np.ndarray:
+                     pelvis_text: list[tuple[str, str]] | None = None,
+                     pelvis_position: tuple[float, float] | list[float] | None = None) -> np.ndarray:
     im = Image.fromarray(cv2.cvtColor(frame,cv2.COLOR_BGR2RGB))
     draw = ImageDraw.Draw(im)
     w,h = im.size
@@ -916,21 +949,11 @@ def draw_annotations(frame: np.ndarray, shapes: list, label: str | None = None,
         y = math.floor(max(0, h - overlay.height) * note_position[1] + .5)
         im.paste(overlay, (x, y), overlay)
     if pelvis_text:
-        size = max(8, min(max(15, round(h * .028)), w // 17))
-        font = pil_font(size)
-        stroke = max(1, round(size * .08))
-        margin = max(6, round(size * .65))
-        pad = max(3, round(size * .25))
-        x = margin
-        y = 12 + max(22, round(36 * h / 1080)) + pad
-        text = "".join(part for part, _ in pelvis_text)
-        left, top, right, bottom = draw.textbbox((x, y), text, font=font, stroke_width=stroke)
-        ImageDraw.Draw(im, "RGBA").rectangle(
-            (left - pad, top - pad, right + pad, bottom + pad), fill=(0, 0, 0, 166),
-        )
-        for part, color in pelvis_text:
-            draw.text((x, y), part, fill=color, font=font, stroke_width=stroke, stroke_fill="black")
-            x += draw.textlength(part, font=font)
+        overlay = pelvis_text_overlay(pelvis_text, im.size)
+        position = pelvis_position if valid_point(pelvis_position) else default_pelvis_position(im.size, overlay.size)
+        x = math.floor(max(0, w - overlay.width) * position[0] + .5)
+        y = math.floor(max(0, h - overlay.height) * position[1] + .5)
+        im.paste(overlay, (x, y), overlay)
     return cv2.cvtColor(np.asarray(im),cv2.COLOR_RGB2BGR)
 
 
@@ -985,6 +1008,7 @@ def export_video(job: dict, cfg: dict, durations: dict[str, float], custom_posit
                             code, sportsbox_overlay(job, code), phase_note=notes.get(code, ""),
                             note_position=note_positions.get(code, DEFAULT_PHASE_NOTE_POSITION),
                             note_style=note_styles.get(code), pelvis_text=pelvis_overlay(job, code),
+                            pelvis_position=job.get("pelvis_text_position"),
                         ).tobytes()
                         for _ in range(hold_frames):
                             encoder.stdin.write(paused)
@@ -1062,6 +1086,7 @@ def export_images(job: dict,cfg: dict,codes: list,custom_positions: list) -> dic
                     cropped, [], phase_note=note,
                     note_position=note_positions.get(code, DEFAULT_PHASE_NOTE_POSITION),
                     note_style=note_styles.get(code), pelvis_text=pelvis_text,
+                    pelvis_position=job.get("pelvis_text_position"),
                 )
             ok, png = cv2.imencode(".png", cropped)
             if not ok:
@@ -1139,6 +1164,10 @@ def accept_editor_event(job: dict,event: dict | None,phase: str,frame: int) -> b
     note_position = event.get("note_position")
     if valid_point(note_position) and job.get("phase_notes", {}).get(phase):
         job.setdefault("phase_note_positions", {})[phase] = note_position
+        changed = True
+    pelvis_position = event.get("pelvis_position")
+    if valid_point(pelvis_position) and job.get("show_pelvis_overlay"):
+        job["pelvis_text_position"] = pelvis_position
         changed = True
     job["last_event"]=event["event_id"]
     if changed:
@@ -1253,11 +1282,9 @@ input[type=checkbox]{accent-color:var(--mint)}
 .hint,#saved{font-size:12px;color:var(--quiet);margin:5px 2px 0}
 .zoom-tools{justify-content:flex-end;margin-top:5px}
 .zoom-tools button{min-height:36px;font-size:12px}
-.pelvis-overlay{position:absolute;z-index:1;top:8px;left:8px;padding:4px 7px;background:rgba(0,0,0,.7);border-radius:5px;color:#fff;font-size:clamp(12px,2.7vw,16px);font-weight:bold;line-height:1.4;white-space:pre;pointer-events:none}
 .frame-overlay{position:absolute;inset:7px 7px auto;z-index:2;padding:5px 7px;
     border:1px solid #4f666a;border-radius:9px;background:rgba(10,21,24,.91);touch-action:manipulation}
 .frame-overlay.at-bottom{top:auto;bottom:7px}
-.frame-overlay:not(.at-bottom) ~ .pelvis-overlay{top:auto;bottom:8px}
 .frame-meta,.frame-inputs{display:flex;align-items:center;gap:7px}
 .frame-meta{justify-content:space-between;font-size:13px;font-variant-numeric:tabular-nums}
 .frame-meta button{min-height:29px;padding:0 6px;font-size:12px}
@@ -1271,39 +1298,49 @@ input[type=checkbox]{accent-color:var(--mint)}
 <button type="button" id="previousFrame" aria-label="前のコマ" disabled>◀</button>
 <input type="range" id="frameSlider" min="0" max="0" value="0" aria-label="コマ番号" disabled>
 <button type="button" id="nextFrame" aria-label="次のコマ" disabled>▶</button>
-</div></section><div class="pelvis-overlay" id="pelvisOverlay" hidden></div></div></div>
+</div></section></div></div>
 <div class="zoom-tools" aria-label="映像の拡大と移動">
 <button id="zoomOut" aria-label="縮小">−</button><button id="zoomIn" aria-label="拡大">＋</button><button id="panView" aria-pressed="false">表示位置を移動</button><button id="zoomReset">全体表示</button>
 </div>
 <div class="toolbar"><button data-tool="move" class="active" aria-pressed="true" aria-label="線を動かす" title="線を動かす">✥</button><button data-tool="line" aria-pressed="false" aria-label="直線" title="直線">／</button><button data-tool="arrow" aria-pressed="false" aria-label="矢印線" title="矢印線">→</button><button data-tool="angle" aria-pressed="false" aria-label="角度線" title="角度線">∠</button><button data-tool="circle" aria-pressed="false" aria-label="円" title="円">○</button><button data-tool="free" aria-pressed="false" aria-label="手描き" title="手描き">∿</button></div><div class="tool-options"><input id="color" type="color" value="#ffff00" aria-label="手描きの色"><select id="width" aria-label="手描きの太さ"><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select><select id="dash" aria-label="手描きの線種"><option value="solid">実線</option><option value="dashed">点線</option></select><label><input id="angle" type="checkbox" checked>角度</label><label><input id="bind" type="checkbox" checked>このPのみ</label><button id="undo" aria-label="戻す" title="戻す">↶</button><button id="clear" aria-label="描画を消去" title="描画を消去">⌫</button></div>
 <p class="hint">2本指で拡大・縮小と表示位置の移動ができます。</p><p class="hint" id="angleHint" hidden></p><div id="saved" role="status">映像を読み込んでいます…</div></div><script>
 const $=id=>document.getElementById(id),canvas=$('canvas'),ctx=canvas.getContext('2d');let args=null,scene=null,g=null,body=null,shapes=[],tool='move',drag=null,active=null,history=[],lastEvent=null,lastHeight=0;const img=new Image();const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),clone=x=>JSON.parse(JSON.stringify(x));let changedG=false,changedB=false,changedS=false,angleDraft=null;
-const noteImage=new Image();
-let notePosition=null,changedNote=false;
-function noteBounds(){
-    if(!notePosition||!args.note_image||!noteImage.complete||!noteImage.naturalWidth)return null;
-    const width=noteImage.naturalWidth,height=noteImage.naturalHeight;
+const noteImage=new Image(),pelvisImage=new Image();
+let notePosition=null,changedNote=false,pelvisPosition=null,changedPelvis=false;
+function overlayPosition(kind){return kind==='pelvis'?pelvisPosition:notePosition;}
+function setOverlayPosition(kind,value){if(kind==='pelvis')pelvisPosition=value;else notePosition=value;}
+function setOverlayChanged(kind,value){if(kind==='pelvis')changedPelvis=value;else changedNote=value;}
+function noteBounds(kind='note'){
+    const image=kind==='pelvis'?pelvisImage:noteImage,position=overlayPosition(kind);
+    const source=kind==='pelvis'?args.pelvis_image:args.note_image;
+    if(!position||!source||!image.complete||!image.naturalWidth)return null;
+    const width=image.naturalWidth,height=image.naturalHeight;
     const travelX=Math.max(0,canvas.width-width),travelY=Math.max(0,canvas.height-height);
-    return {x:Math.round(travelX*notePosition[0]),y:Math.round(travelY*notePosition[1]),
+    return {x:Math.round(travelX*position[0]),y:Math.round(travelY*position[1]),
         width,height,travelX,travelY};
 }
 function hitNote(p){
-    const bounds=noteBounds();
-    if(!bounds)return null;
-    const dx=p[0]*canvas.width-bounds.x,dy=p[1]*canvas.height-bounds.y;
-    const rect=canvas.getBoundingClientRect();
-    const slopX=8*canvas.width/rect.width,slopY=8*canvas.height/rect.height;
-    if(dx< -slopX||dy< -slopY||dx>bounds.width+slopX||dy>bounds.height+slopY)return null;
-    return {type:'note',start:p,originalPosition:notePosition};
+    // 腰の移動量は後に描くので、重なったときは手前の腰を優先してつかむ。
+    for(const kind of ['pelvis','note']){
+        const bounds=noteBounds(kind);
+        if(!bounds)continue;
+        const dx=p[0]*canvas.width-bounds.x,dy=p[1]*canvas.height-bounds.y;
+        const rect=canvas.getBoundingClientRect();
+        const slopX=8*canvas.width/rect.width,slopY=8*canvas.height/rect.height;
+        if(dx< -slopX||dy< -slopY||dx>bounds.width+slopX||dy>bounds.height+slopY)continue;
+        return {type:'note',kind,start:p,originalPosition:overlayPosition(kind)};
+    }
+    return null;
 }
 function moveNote(p,drag){
-    const bounds=noteBounds();
+    const bounds=noteBounds(drag.kind);
     if(!bounds)return;
     const [originX,originY]=drag.originalPosition;
     const x=bounds.travelX?clamp(originX+(p[0]-drag.start[0])*canvas.width/bounds.travelX):originX;
     const y=bounds.travelY?clamp(originY+(p[1]-drag.start[1])*canvas.height/bounds.travelY):originY;
-    changedNote=changedNote||x!==notePosition[0]||y!==notePosition[1];
-    notePosition=[x,y];
+    const current=overlayPosition(drag.kind);
+    if(x!==current[0]||y!==current[1])setOverlayChanged(drag.kind,true);
+    setOverlayPosition(drag.kind,[x,y]);
 }
 function message(type,extra={}){window.parent.postMessage({isStreamlitMessage:true,type,...extra},'*');}
 function height(){const h=Math.ceil($('root').getBoundingClientRect().height)+8;if(h!==lastHeight){lastHeight=h;message('streamlit:setFrameHeight',{height:h});}}
@@ -1425,10 +1462,12 @@ function render(){if(!args||!img.complete||!img.naturalWidth)return;ctx.clearRec
 }if(tool==='move'){for(const h of handles()){ctx.save();ctx.setLineDash([]);ctx.fillStyle=h.color||'#e5f28b';ctx.strokeStyle='#163c30';ctx.lineWidth=2;ctx.beginPath();ctx.arc(h.p[0]*canvas.width,h.p[1]*canvas.height,Math.max(8,canvas.height*.012),0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore();}}drawSportsbox(args.sportsbox);
     const note=noteBounds();
     if(note)ctx.drawImage(noteImage,note.x,note.y);
+    const pelvisBox=noteBounds('pelvis');
+    if(pelvisBox)ctx.drawImage(pelvisImage,pelvisBox.x,pelvisBox.y);
     height();
 }
-function remember(){history.push(clone({g,body,shapes,notePosition}));if(history.length>25)history.shift();}
-function emit(){if(!changedG&&!changedB&&!changedS&&!changedNote)return;lastEvent=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);updatePhaseButtons();message('streamlit:setComponentValue',{dataType:'json',value:{scene,event_id:lastEvent,guides:changedG?g:null,body:changedB?body:null,shapes:changedS?shapes:null,note_position:changedNote?notePosition:null}});changedG=changedB=changedS=changedNote=false;$('saved').textContent='変更を反映中…';}
+function remember(){history.push(clone({g,body,shapes,notePosition,pelvisPosition}));if(history.length>25)history.shift();}
+function emit(){if(!changedG&&!changedB&&!changedS&&!changedNote&&!changedPelvis)return;lastEvent=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);updatePhaseButtons();message('streamlit:setComponentValue',{dataType:'json',value:{scene,event_id:lastEvent,guides:changedG?g:null,body:changedB?body:null,shapes:changedS?shapes:null,note_position:changedNote?notePosition:null,pelvis_position:changedPelvis?pelvisPosition:null}});changedG=changedB=changedS=changedNote=changedPelvis=false;$('saved').textContent='変更を反映中…';}
 function pos(e){const r=canvas.getBoundingClientRect();return[clamp((e.clientX-r.left)/r.width),clamp((e.clientY-r.top)/r.height)];}
 function hit(p){const rect=canvas.getBoundingClientRect();const distances=handles().map(h=>({h,d:Math.hypot((h.p[0]-p[0])*rect.width,(h.p[1]-p[1])*rect.height)})).filter(v=>v.d<25).sort((a,b)=>a.d-b.d);if(distances.length)return distances[0].h;
 const candidates=[];if(args.primitives.some(s=>s.id==='hip'))candidates.push({type:'hip',d:Math.abs(g.hip-p[0])*rect.width});if(args.primitives.some(s=>s.id==='shaft')){const[a,b]=g.shaft,dx=(b[0]-a[0])*2.2*rect.width,dy=(b[1]-a[1])*2.2*rect.height,x=(p[0]-a[0])*rect.width,y=(p[1]-a[1])*rect.height,t=clamp((x*dx+y*dy)/(dx*dx+dy*dy||1));candidates.push({type:'shaftMove',d:Math.hypot(x-dx*t,y-dy*t)});}return candidates.filter(v=>v.d<13).sort((a,b)=>a.d-b.d)[0]||null;}
@@ -1464,7 +1503,7 @@ canvas.addEventListener('pointerdown',e=>{
     if(!args||args.disabled||activePointer!==null||!e.isPrimary||e.button!==0)return;
     activePointer=e.pointerId;
     if(e.pointerType==='touch'){
-        touchEdit={g:clone(g),body:clone(body),shapes:clone(shapes),notePosition:clone(notePosition),history:history.slice()};
+        touchEdit={g:clone(g),body:clone(body),shapes:clone(shapes),notePosition:clone(notePosition),pelvisPosition:clone(pelvisPosition),history:history.slice()};
     }
     const p=pos(e);
     canvas.setPointerCapture(e.pointerId);
@@ -1472,7 +1511,7 @@ canvas.addEventListener('pointerdown',e=>{
     drag=hitNote(p);
     if(drag){
         canvas.style.cursor='grabbing';
-        $('saved').textContent='テキストを移動中…';
+        $('saved').textContent=drag.kind==='pelvis'?'腰の移動量を移動中…':'テキストを移動中…';
     }else if(tool==='move'){
         drag=hit(p);
         if(drag){remember();drag.last=p;$('saved').textContent='調整中…';}
@@ -1509,19 +1548,21 @@ function finishGesture(e){
     activePointer=null;touchEdit=null;
     if(panStart){panStart=null;return;}
     if(drag?.type==='note'){
+        const kind=drag.kind;
+        let moved=false;
         if(e.type==='pointerup'){
             moveNote(pos(e),drag);
-            changedNote=notePosition.some((value,i)=>value!==drag.originalPosition[i]);
-            if(changedNote){
-                history.push({noteOnly:true,notePosition:drag.originalPosition});
+            moved=overlayPosition(kind).some((value,i)=>value!==drag.originalPosition[i]);
+            if(moved){
+                history.push({noteOnly:true,kind,position:drag.originalPosition});
                 if(history.length>25)history.shift();
             }
         }else{
-            notePosition=drag.originalPosition;
-            changedNote=false;
+            setOverlayPosition(kind,drag.originalPosition);
         }
+        setOverlayChanged(kind,moved);
         canvas.style.cursor='grab';
-        if(!changedNote)$('saved').textContent='テキストをドラッグして移動できます';
+        if(!moved)$('saved').textContent='テキストをドラッグして移動できます';
     }else if(tool==='angle'&&e.type==='pointerup'){
         addAnglePoint(pos(e));
     }
@@ -1553,14 +1594,19 @@ $('undo').onclick=()=>{
     if(!history.length)return;
     const prev=history.pop();
     if(prev.noteOnly){
-        notePosition=prev.notePosition;
-        changedNote=!!args.note_image;
+        const kind=prev.kind||'note';
+        setOverlayPosition(kind,prev.position||prev.notePosition);
+        setOverlayChanged(kind,!!(kind==='pelvis'?args.pelvis_image:args.note_image));
         render();emit();return;
     }
     g=prev.g;body=prev.body;shapes=prev.shapes;
     changedG=changedS=true;changedB=!!body;
     changedNote=!!args.note_image&&prev.notePosition?.some((value,i)=>value!==notePosition?.[i]);
     notePosition=prev.notePosition;
+    if(prev.pelvisPosition!==undefined){
+        changedPelvis=!!args.pelvis_image&&prev.pelvisPosition?.some((value,i)=>value!==pelvisPosition?.[i]);
+        pelvisPosition=prev.pelvisPosition;
+    }
     render();emit();
 };
 $('clear').onclick=()=>{
@@ -1638,12 +1684,12 @@ bindPinchZoom(canvas,()=>({zoom,x:viewX,y:viewY}),view=>{
     zoom=view.zoom;viewX=view.x;viewY=view.y;updateZoom();
 },()=>{
     if(touchEdit){
-        ({g,body,shapes,notePosition,history}=touchEdit);
+        ({g,body,shapes,notePosition,pelvisPosition,history}=touchEdit);
         touchEdit=null;
     }
     activePointer=null;
     drag=active=panStart=null;
-    changedG=changedB=changedS=changedNote=false;
+    changedG=changedB=changedS=changedNote=changedPelvis=false;
     $('saved').textContent='丸・線をドラッグして調整';
     updateZoom();
     render();
@@ -1663,16 +1709,12 @@ function returnToEditor(id){
         window.frameElement.scrollIntoView({block:'start'});
     });
 }
-img.onload=()=>{render();height();};noteImage.onload=render;window.addEventListener('message',e=>{if(e.source!==window.parent||e.data.type!=='streamlit:render')return;args=e.data.args;
-const pelvis=$('pelvisOverlay');
-pelvis.hidden=!args.pelvis_text;
-pelvis.replaceChildren(...(args.pelvis_text || []).map(([text, color])=>{
-    const span=document.createElement('span');
-    span.textContent=text;
-    span.style.color=color;
-    return span;
-}));
-updatePhaseButtons();returnToEditor(args.restore_view);const newScene=args.scene!==scene;scene=args.scene;g=clone(args.guides);body=clone(args.body);shapes=clone(args.shapes);notePosition=args.note_position;
+img.onload=()=>{render();height();};noteImage.onload=render;pelvisImage.onload=render;window.addEventListener('message',e=>{if(e.source!==window.parent||e.data.type!=='streamlit:render')return;args=e.data.args;
+updatePhaseButtons();returnToEditor(args.restore_view);const newScene=args.scene!==scene;scene=args.scene;g=clone(args.guides);body=clone(args.body);shapes=clone(args.shapes);notePosition=args.note_position;pelvisPosition=args.pelvis_position;
+if(args.pelvis_image){
+    const pelvisSrc='data:image/png;base64,'+args.pelvis_image;
+    if(pelvisImage.src!==pelvisSrc)pelvisImage.src=pelvisSrc;
+}
 if(args.note_image){
     const noteSrc='data:image/png;base64,'+args.note_image;
     if(noteImage.src!==noteSrc)noteImage.src=noteSrc;
@@ -3170,9 +3212,9 @@ def render_pelvis_measurement(job: dict, code: str) -> None:
     token = job["token"]
     pelvis_key = f"show_pelvis_overlay_{token}"
     show_overlay = st.checkbox(
-        "映像の左上に腰の移動量を表示", value=job.get("show_pelvis_overlay", False),
+        "映像に腰の移動量を表示", value=job.get("show_pelvis_overlay", False),
         key=pelvis_key, on_change=store_pelvis_overlay, args=(pelvis_key,),
-        help="P1を基準に各ポジションの左右の移動量をcmで表示します。",
+        help="P1を基準に各ポジションの左右の移動量をcmで表示します。プレビュー上の数値をドラッグすると表示位置を変えられます（全ポジション共通）。",
     )
     checkbox_key = f"measure_pelvis_{token}"
     calibration = job.get("pelvis_calibration", {})
@@ -3406,9 +3448,9 @@ def render_app():
     # 旧版で肩の回転が描画された出力は再作成する。
     if job.pop("show_shoulder_turn", False) and job.get("camera_mode") == "front":
         clear_outputs()
-    if not job.get("fixed_shoulder_positions"):
+    if job.get("fixed_shoulder_positions") != "P1P7":
         clear_outputs()
-        job["fixed_shoulder_positions"] = True
+        job["fixed_shoulder_positions"] = "P1P7"
     job["camera_mode"] = st.session_state["camera_mode"]
     if not job.get("pelvis_vertical_tracking"):
         if "pelvis_circle" in enabled:
@@ -3525,6 +3567,15 @@ def render_app():
             buffer = io.BytesIO()
             overlay.save(buffer, format="PNG")
             note_image = base64.b64encode(buffer.getvalue()).decode()
+        pelvis_image = pelvis_position = None
+        if pelvis_text:
+            overlay = pelvis_text_overlay(pelvis_text, (info["width"], info["height"]))
+            buffer = io.BytesIO()
+            overlay.save(buffer, format="PNG")
+            pelvis_image = base64.b64encode(buffer.getvalue()).decode()
+            pelvis_position = job.get("pelvis_text_position")
+            if not valid_point(pelvis_position):
+                pelvis_position = default_pelvis_position((info["width"], info["height"]), overlay.size)
         ok,jpg=cv2.imencode(".jpg",current,[cv2.IMWRITE_JPEG_QUALITY,88])
         body=get_pose(job,frame_index,code)
         if code == "P1" and (reference := right_leg_reference(job)):
@@ -3532,7 +3583,7 @@ def render_app():
         if "pelvis_circle" in enabled:
             pelvis_track(job)
         component=editor_component()
-        event=component(image=base64.b64encode(jpg).decode(),width=info["width"],height=info["height"],scene=f"{job['token']}:{code}:{frame_index}",phase=code,frame=frame_index,frame_count=info["frames"],guides=job["guides"],body=body,primitives=primitives_for({**job,"shapes":[]},frame_index,cfg,code,custom_positions),shapes=job["shapes"],active_line=line,custom_visible=in_positions(frame_index,custom_positions,job["p_frames"]),sportsbox=sportsbox_overlay(job,code),pelvis_text=pelvis_text,note_image=note_image,note_position=note_positions.get(code, DEFAULT_PHASE_NOTE_POSITION),restore_view=st.session_state.get("restore_view"),ack=job["last_event"],key=f"editor_{job['token']}",default=None)
+        event=component(image=base64.b64encode(jpg).decode(),width=info["width"],height=info["height"],scene=f"{job['token']}:{code}:{frame_index}",phase=code,frame=frame_index,frame_count=info["frames"],guides=job["guides"],body=body,primitives=primitives_for({**job,"shapes":[]},frame_index,cfg,code,custom_positions),shapes=job["shapes"],active_line=line,custom_visible=in_positions(frame_index,custom_positions,job["p_frames"]),sportsbox=sportsbox_overlay(job,code),pelvis_image=pelvis_image,pelvis_position=pelvis_position,note_image=note_image,note_position=note_positions.get(code, DEFAULT_PHASE_NOTE_POSITION),restore_view=st.session_state.get("restore_view"),ack=job["last_event"],key=f"editor_{job['token']}",default=None)
         if apply_editor_frame_change(job, event, code, frame_index, widget):
             st.rerun()
         next_phase=editor_phase_change(job,event,code,frame_index)
@@ -3561,6 +3612,7 @@ def render_app():
                         p, sportsbox_overlay(job,p), phase_note=phase_notes.get(p, ""),
                         note_position=note_positions.get(p, DEFAULT_PHASE_NOTE_POSITION),
                         note_style=note_styles.get(p), pelvis_text=pelvis_overlay(job, p),
+                        pelvis_position=job.get("pelvis_text_position"),
                     )
                     col.image(cv2.cvtColor(preview,cv2.COLOR_BGR2RGB),caption=f"{p} {idx}コマ",use_container_width=True)
     with controls_panel.container(key="ui_export"):
