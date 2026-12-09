@@ -21,6 +21,18 @@ html, body,
 }
 :is([data-testid="stCaptionContainer"], [data-testid="stFileUploaderDropzoneInstructions"], [data-testid="stFileUploaderDropzone"]) :is(p,small,span),
 [data-testid="stCaptionContainer"] {color: var(--golf-muted) !important;}
+/* 選んだ動画・画像のファイル名を明るく表示する。 */
+:is([data-testid="stFileUploaderFile"], [data-testid="stFileUploaderFileName"],
+    [data-testid="stFileUploaderFileData"]) :is(div,span,p),
+[data-testid="stFileUploaderFileName"] {
+    color: var(--golf-text) !important;
+    opacity: 1 !important;
+}
+:is([data-testid="stFileUploaderFile"], [data-testid="stFileUploaderFileData"]) small {
+    color: var(--golf-muted) !important;
+    opacity: 1 !important;
+}
+[data-testid="stFileUploaderFile"] svg {color: var(--golf-muted) !important;}
 :is([data-testid="stMain"], [data-testid="stHeader"], [role="dialog"]) a {
     color: var(--golf-accent) !important;
 }
