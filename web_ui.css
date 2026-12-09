@@ -1,4 +1,4 @@
-/* Match the canvas even when Community Cloud loads the default Light theme. */
+/* Dark theme for the NiceGUI version (same colors as the Streamlit version). */
 :root {
     color-scheme: dark;
     --golf-bg: #101c21;
@@ -8,128 +8,62 @@
     --golf-text: #eff7f6;
     --golf-muted: #bfd2d4;
     --golf-accent: #68e5bd;
+    --q-primary: #68e5bd;
+    --q-dark: #172a30;
+    --q-dark-page: #101c21;
 }
-html, body,
-:is([data-testid="stApp"], [data-testid="stAppViewContainer"], [data-testid="stMain"],
-    [data-testid="stMainBlockContainer"], [data-testid="stHeader"]) {
-    background-color: var(--golf-bg) !important;
-    color: var(--golf-text) !important;
-}
-:is([data-testid="stMain"], [data-testid="stHeader"], [role="dialog"])
-    :is(h1,h2,h3,h4,h5,h6,p,label,summary) {
-    color: var(--golf-text) !important;
-}
-:is([data-testid="stCaptionContainer"], [data-testid="stFileUploaderDropzoneInstructions"], [data-testid="stFileUploaderDropzone"]) :is(p,small,span),
-[data-testid="stCaptionContainer"] {color: var(--golf-muted) !important;}
-:is([data-testid="stMain"], [data-testid="stHeader"], [role="dialog"]) a {
-    color: var(--golf-accent) !important;
-}
-:is([data-testid="stMain"], [data-testid="stSidebar"]) details,
-[data-testid="stExpander"] summary,
-[data-testid="stFileUploaderDropzone"],
-[data-testid="stDialog"] [role="dialog"] {
-    background-color: var(--golf-panel) !important;
-    border-color: var(--golf-border) !important;
-    color: var(--golf-text) !important;
-}
-:is([data-testid="stMain"], [role="dialog"]) button[kind],
-[data-testid="stHeader"] button {
-    background-color: var(--golf-control) !important;
-    border-color: var(--golf-border) !important;
-    color: var(--golf-text) !important;
-}
-:is([data-testid="stMain"], [role="dialog"]) button[kind="primary"] {
-    background-color: var(--golf-accent) !important;
-    border-color: var(--golf-accent) !important;
-    color: #102821 !important;
-}
-:is([data-testid="stMain"], [role="dialog"]) button[kind="primary"] :is(p,span) {
-    color: inherit !important;
-}
-:is([data-testid="stMain"], [role="dialog"]) button[kind]:hover:not(:disabled) {border-color: var(--golf-accent) !important;}
-:is([data-testid="stMain"], [role="dialog"]) button[kind="primary"]:hover:not(:disabled) {
-    background-color: #8af0cf !important;
-}
-:is([data-testid="stMain"], [role="dialog"]) button[kind]:disabled {opacity: .66;}
-:is([data-testid="stMain"], [role="dialog"]) :is([data-baseweb="input"], [data-baseweb="base-input"],
-    [data-baseweb="textarea"], [data-baseweb="select"] > div) {
-    background-color: var(--golf-control) !important;
-    color: var(--golf-text) !important;
-    border-color: var(--golf-border) !important;
-}
-:is([data-testid="stMain"], [role="dialog"]) :is(input:not([type="color"]),textarea, [data-baseweb="select"] span) {
-    color: var(--golf-text) !important;
-}
-:is([data-testid="stMain"], [role="dialog"]) :is(input,textarea)::placeholder {
-    color: var(--golf-muted) !important;
-    opacity: 1;
-}
-[data-baseweb="select"] svg {color: var(--golf-text) !important; fill: currentColor;}
-[data-baseweb="tag"] {background-color: #24564c !important;}
-[data-baseweb="tag"] :is(span,svg) {color: var(--golf-text) !important;}
-[data-baseweb="popover"] > div,
-:is([role="listbox"], [role="menu"], [role="tooltip"], [role="option"], [role="menuitem"]) {
-    background-color: var(--golf-panel) !important;
-    color: var(--golf-text) !important;
-}
-[role="option"]:is(:hover, [aria-selected="true"]), [role="menuitem"]:hover {
-    background-color: var(--golf-control) !important;
-}
-[data-testid="stAlert"] [role="alert"] {background-color: var(--golf-control) !important;}
-[data-testid="stHeader"] svg, [data-testid="stExpander"] summary svg,
-[data-testid="stFileUploaderDropzone"] svg, [data-testid="stDialog"] [role="dialog"] svg {
-    color: var(--golf-muted);
-}
-html, body, [data-testid="stMain"] {overscroll-behavior: none;}
-[data-testid="stMainBlockContainer"] {max-width: 1240px; padding: 2.6rem 1.25rem 3rem;}
-.st-key-ui_upload details, .st-key-ui_controls_panel details, .st-key-ui_export {
-    border: 1px solid #30474e;
-    border-radius: 12px;
-    background: #172a30;
-}
-.st-key-ui_export {padding: 0.85rem;}
-.st-key-compact_preview, .st-key-compact_preview [data-testid="stVerticalBlock"] {gap: 0.35rem;}
-.st-key-ui_workspace .stButton button, .st-key-ui_upload .stButton button {min-height: 44px;}
-.st-key-ui_workspace .stButton button[kind="primary"], .st-key-ui_upload .stButton button[kind="primary"] {
-    background-color: #68e5bd;
-    color: #102821;
-    border-color: #68e5bd;
-}
-.st-key-ui_workspace .stButton button[kind="primary"]:hover, .st-key-ui_upload .stButton button[kind="primary"]:hover {
-    background-color: #8af0cf;
-    color: #102821;
-}
+html, body, body.body--dark {background: var(--golf-bg) !important; color: var(--golf-text); overscroll-behavior: none;}
+.nicegui-content {padding: 1.25rem;}
+.golf-main {width: 100%; max-width: 1240px; margin: 0 auto; gap: .75rem;}
+.golf-title {font-size: 2rem; font-weight: 700; line-height: 1.2;}
+.golf-subheader {font-size: 1.3rem; font-weight: 600; margin-top: .25rem;}
+.golf-caption {color: var(--golf-muted); font-size: .875rem; line-height: 1.5; white-space: pre-wrap;}
+.golf-box {padding: .6rem .9rem; border-radius: 8px; background: var(--golf-control); width: 100%; white-space: pre-wrap;}
+.golf-box.error {border-left: 4px solid #ff6b6b;}
+.golf-box.success {border-left: 4px solid var(--golf-accent);}
+.golf-box.warning {border-left: 4px solid #ffc857;}
+.golf-box.info {border-left: 4px solid #58b4ef;}
+.golf-panel {border: 1px solid #30474e; border-radius: 12px; background: var(--golf-panel);}
+.golf-panel .q-expansion-item__content {padding: 0 .85rem .85rem; display: flex; flex-direction: column; gap: .5rem;}
+.golf-export {border: 1px solid #30474e; border-radius: 12px; background: var(--golf-panel); padding: .85rem; gap: .5rem;}
+.golf-workspace {display: flex; gap: 1rem; width: 100%; align-items: flex-start;}
+.golf-preview-col {flex: 1.65 1 0; min-width: 0; gap: .35rem;}
+.golf-controls-col {flex: 1 1 0; min-width: 0; gap: .75rem;}
+.golf-frame {width: 100%; border: 0; display: block; background: transparent;}
+.golf-grid {display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); gap: .5rem; width: 100%;}
+.golf-table {width: 100%; border-collapse: collapse; font-size: .9rem;}
+.golf-table th, .golf-table td {border-bottom: 1px solid var(--golf-border); padding: .3rem .5rem; text-align: left;}
+.golf-tab-panels {background: transparent !important;}
+.golf-tab-panels .q-tab-panel {padding: .5rem 0; display: flex; flex-direction: column; gap: .5rem;}
+.golf-progress {position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 4000;
+                width: min(520px, calc(100vw - 2rem)); background: var(--golf-control) !important;
+                border: 1px solid var(--golf-accent);}
+.q-btn {text-transform: none; min-height: 44px;}
+.q-btn.bg-primary {color: #102821 !important;}
+.q-uploader {width: 100%; background: var(--golf-panel);}
+/* Line settings dialog: checkbox, color and width on one row. */
+.golf-dialog {width: min(560px, 96vw); max-width: 96vw; background: var(--golf-panel) !important;}
+.golf-line-row {width: 100%; flex-wrap: nowrap; gap: .45rem; align-items: center;}
+.golf-line-name {flex: 1 1 0; min-width: 0; font-size: .86rem; overflow-wrap: anywhere;}
+.golf-line-color {flex: 0 0 120px; width: 120px;}
+.golf-line-width {flex: 0 0 94px; width: 94px;}
+/* Page scrollbar for touch screens */
+#golf-rail {position: fixed; top: 1rem; bottom: max(8px, env(safe-area-inset-bottom));
+            right: max(3px, env(safe-area-inset-right)); width: 28px; z-index: 3000;
+            background: #223a42; border-radius: 14px; touch-action: none; user-select: none;}
+#golf-rail[hidden] {display: none;}
+#golf-thumb {position: absolute; left: 3px; right: 3px; background: #66878e; border-radius: 12px;}
 @media (max-width: 790px) {
-    [data-testid="stMainBlockContainer"] {padding: 2.5rem 1rem 2rem;}
-    .st-key-ui_workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-ui_preview_panel) {
-        display: flex;
-        flex-direction: column;
-        gap: .75rem;
-    }
-    .st-key-ui_workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-ui_preview_panel)
-    > [data-testid="stColumn"] {flex: 1 1 100%; width: 100%; min-width: 0;}
+    .nicegui-content {padding: 1rem;}
+    .golf-workspace {flex-direction: column; gap: .75rem;}
+    .golf-preview-col, .golf-controls-col {flex: 1 1 100%; width: 100%;}
 }
 @media (pointer: fine) {
-    html, [data-testid="stMain"] {scrollbar-width: auto; scrollbar-color: auto;}
-    html::-webkit-scrollbar, [data-testid="stMain"]::-webkit-scrollbar {width: 22px;}
-    html::-webkit-scrollbar-track:vertical, [data-testid="stMain"]::-webkit-scrollbar-track:vertical {background: #101c21;}
-    html::-webkit-scrollbar-thumb:vertical, [data-testid="stMain"]::-webkit-scrollbar-thumb:vertical {
-        background: #48656c; border: 2px solid #101c21; border-radius: 12px;
-    }
-    html::-webkit-scrollbar-thumb:vertical:hover, [data-testid="stMain"]::-webkit-scrollbar-thumb:vertical:hover {
-        background: #66878e;
-    }
+    html::-webkit-scrollbar {width: 22px;}
+    html::-webkit-scrollbar-track:vertical {background: #101c21;}
+    html::-webkit-scrollbar-thumb:vertical {background: #48656c; border: 2px solid #101c21; border-radius: 12px;}
+    html::-webkit-scrollbar-thumb:vertical:hover {background: #66878e;}
 }
 @media (pointer: coarse) {
-    [data-testid="stMainBlockContainer"] {padding-right: max(2rem, calc(1.6rem + env(safe-area-inset-right)));}
+    .nicegui-content {padding-right: max(2rem, calc(1.6rem + env(safe-area-inset-right)));}
 }
-
-/* Keep each checkbox, color swatch and width selector on one row in the dialog. */
-.st-key-line_popup_rows [data-testid="stHorizontalBlock"] {flex-wrap: nowrap; gap: .45rem;}
-.st-key-line_popup_rows [data-testid="stColumn"] {min-width: 0;}
-.st-key-line_popup_rows [data-testid="stColumn"]:first-child {flex: 1 1 0; width: auto;}
-.st-key-line_popup_rows [data-testid="stColumn"]:nth-child(2) {flex: 0 0 44px; width: 44px;}
-.st-key-line_popup_rows [data-testid="stColumn"]:nth-child(3) {flex: 0 0 94px; width: 94px;}
-.st-key-line_popup_rows [data-testid="stCheckbox"] label {min-height: 40px; align-items: center;}
-.st-key-line_popup_rows [data-testid="stCheckbox"] p {font-size: .86rem; overflow-wrap: anywhere;}
-.st-key-line_popup_rows [data-testid="stVerticalBlock"] {gap: .25rem;}
