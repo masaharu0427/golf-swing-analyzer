@@ -55,7 +55,7 @@ DEFAULT_TARGET_SIDE = "右"
 FRONT_ONLY_LINES = ("right_leg_outer", "right_knee_circle", "left_knee_circle")
 DEFAULT_LINES = ["head", "spine", "shoulders", "shaft", "hip", *REAR_ONLY_LINES, "pelvis_circle"]
 FRONT_DEFAULT_LINES = ["tilt", "shoulders", "ankles", "pelvis_circle"]
-SHOULDER_POSITIONS = {"front": ["P1", "P7"], "back": ["P1", "P7"]}
+SHOULDER_POSITIONS = {"front": ["P1", "P7"], "back": ["P4", "P8", "P9"]}
 PELVIS_RANGES = {
     "male": {
         "P2": (-3.3, 0.3), "P3": (-4.3, 0.3), "P4": (-2.5, 2.5),
@@ -3448,9 +3448,9 @@ def render_app():
     # 旧版で肩の回転が描画された出力は再作成する。
     if job.pop("show_shoulder_turn", False) and job.get("camera_mode") == "front":
         clear_outputs()
-    if job.get("fixed_shoulder_positions") != "P1P7":
+    if not job.get("fixed_shoulder_positions"):
         clear_outputs()
-        job["fixed_shoulder_positions"] = "P1P7"
+        job["fixed_shoulder_positions"] = True
     job["camera_mode"] = st.session_state["camera_mode"]
     if not job.get("pelvis_vertical_tracking"):
         if "pelvis_circle" in enabled:
