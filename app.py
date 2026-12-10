@@ -349,6 +349,7 @@ class GolfPage:
             with ui.element("div").classes("golf-workspace"):
                 with ui.column().classes("golf-preview-col"):
                     self.line_button = ui.button("ライン設定", on_click=self.open_line_settings).classes("w-full")
+                    self.adjust_panel()
                     self.preview_header()
                     self.editor_holder = ui.column().classes("w-full gap-0")
                     with self.editor_holder:
@@ -356,9 +357,7 @@ class GolfPage:
                     self.preview_footer()
                     self.phase_list()
                 with ui.column().classes("golf-controls-col"):
-                    self.lines_panel()
                     self.sportsbox_panel()
-                    self.adjust_panel()
                     self.text_panel()
                     self.pelvis_expansion = self.expander("pelvis", "基準棒・腰の移動量", False)
                     with self.pelvis_expansion:
@@ -401,7 +400,7 @@ class GolfPage:
             self.upload_status.refresh()
         if sportsbox:
             self.sportsbox_panel.refresh()
-        for name in ("lines_panel", "adjust_panel", "text_panel", "pelvis_top", "pelvis_results",
+        for name in ("adjust_panel", "text_panel", "pelvis_top", "pelvis_results",
                      "preview_header", "preview_footer", "phase_list", "export_settings", "export_plan",
                      "export_outputs"):
             if name not in skip:
@@ -440,6 +439,12 @@ class GolfPage:
                           on_rejected=lambda: ui.notify("200 MB以下の動画を選んでください。", type="warning")) \
                     .props("flat bordered").classes("w-full")
                 caption("ファイル名が出ない場合は、上の「Android向け（分割送信）」を選んでください。")
+            with self.expander("load_details", "読み込みの詳細設定"):
+                ui.checkbox("AI骨格解析を行う", value=state["do_ai"],
+                            on_change=lambda e: state.__setitem__("do_ai", e.value))
+                ui.select({720: "720px", 960: "960px"}, value=state["max_side"], label="解析用動画の長辺",
+                          on_change=lambda e: self.set_max_side(e.value)).classes("w-full")
+                caption("解析用動画のフレームレートは最大60fpsです。")
             self.upload_status()
 
     def current_upload(self):
@@ -596,75 +601,84 @@ class GolfPage:
             ("success", f"読み込み完了　{sum(p is not None for p in poses)}/{len(poses)}コマで骨格を検出"
                         f"　{analysis_time_text(job)}")]
         self.open["upload"] = False
-        self.open["lines"] = False
         self.calibration_sent = None
         self.frame_cache.clear()
         self.update(upload=True, sportsbox=True, export_original=True)
 
     # ------------------------------------------------------------------ line settings dialog
     def open_line_settings(self) -> None:
-        state = self.s
-        available = self.ctx["available"]
+        state, ctx = self.s, self.ctx
+        available = ctx["available"]
         enabled = state["enabled_lines"]
         styles = state["styles"]
         rows = {}
+        colors = {line: styles[line]["color"] for line in available}
+        rear_mode = state["camera_mode"] == "back"
+
+        def pick(line: str, swatch: ui.button, color: str) -> None:
+            if re.fullmatch(r"#[0-9a-fA-F]{6}", str(color or "")):
+                colors[line] = color.upper()
+                swatch.style(f"background-color:{colors[line]} !important")
+
         with ui.dialog() as dialog, ui.card().classes("golf-dialog"):
-            ui.label("ライン設定").classes("golf-subheader")
+            with ui.row().classes("w-full items-center no-wrap"):
+                ui.label("ライン設定").classes("golf-subheader flex-1")
+                ui.button(icon="close", on_click=dialog.close).props('flat round aria-label="閉じる"')
             for line in available:
                 with ui.row().classes("golf-line-row"):
                     visible = ui.checkbox(LINE_NAMES[line], value=line in enabled).classes("golf-line-name")
-                    color = ui.color_input(value=styles[line]["color"]).classes("golf-line-color") \
-                        .props('dense aria-label="' + LINE_NAMES[line] + 'の色"')
+                    swatch = ui.button().props(f'unelevated aria-label="{LINE_NAMES[line]}の色"') \
+                        .classes("golf-swatch").style(f"background-color:{colors[line]} !important")
+                    with swatch:  # Tapping the colored square opens the color picker.
+                        picker = ui.color_picker(on_pick=lambda e, line=line, swatch=swatch: pick(line, swatch, e.color))
+                        picker.set_color(colors[line])
                     width = ui.select({w: f"{w} px" for w in LINE_WIDTHS}, value=styles[line]["width"]) \
-                        .classes("golf-line-width").props("dense")
-                    rows[line] = (visible, color, width)
+                        .classes("golf-line-width").props("outlined dense")
+                    rows[line] = (visible, width)
+            ui.element("div").classes("golf-divider")
+            p1_reference = target = None
+            if rear_mode:
+                p1_reference = ui.checkbox("P1の胸・腰の基準線（白点線・太さ2）", value=state["show_p1_reference"])
+            else:
+                target = ui.select(["左", "右"], value=state["target_side"], label="目標方向（画面上）") \
+                    .classes("w-full").tooltip("胸と腰の傾き（正面）で、胸が腰より目標側なら正、反対側ならマイナスです。")
+            custom = ui.select(P_CODES, value=state["custom_positions"], multiple=True,
+                               label="共通の手描き図形を表示するP").props("use-chips").classes("w-full") \
+                .tooltip("未選択なら全フレームに表示します。")
+            caption("線はプレビュー上の丸、またはシャフト・ヒップの線をドラッグして動かせます。")
+
+            def reset():
+                dialog.close()
+                self.switch_mode(not rear_mode)
+
+            def apply():
+                selected = [line for line in available if rows[line][0].value]
+                changed = selected != enabled
+                state["enabled_lines"] = selected
+                for line in available:
+                    for name, value in (("color", colors[line]), ("width", rows[line][1].value)):
+                        if value != styles[line][name]:
+                            styles[line][name] = value
+                            changed = True
+                for key, element in (("show_p1_reference", p1_reference), ("target_side", target)):
+                    if element is not None and element.value != state[key]:
+                        state[key] = element.value
+                        changed = True
+                positions = list(custom.value or [])
+                if positions != state["custom_positions"]:
+                    state["custom_positions"] = positions
+                    changed = True
+                if changed:
+                    self.clear_outputs()
+                dialog.close()
+                self.update()
+
             with ui.row().classes("w-full no-wrap"):
+                ui.button("標準の線に戻す", on_click=reset).props("flat").classes("flex-1")
                 ui.button("キャンセル", on_click=dialog.close).classes("flex-1")
-
-                def apply():
-                    selected = [line for line in available if rows[line][0].value]
-                    changed = selected != enabled
-                    state["enabled_lines"] = selected
-                    for line in available:
-                        for name, element in (("color", rows[line][1]), ("width", rows[line][2])):
-                            value = element.value
-                            if name == "color" and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(value or "")):
-                                continue
-                            if value != styles[line][name]:
-                                styles[line][name] = value
-                                changed = True
-                    if changed:
-                        self.clear_outputs()
-                    dialog.close()
-                    self.update()
-
                 ui.button("適用", on_click=apply).props("color=primary unelevated").classes("flex-1")
         dialog.on("hide", dialog.delete)
         dialog.open()
-
-    # ------------------------------------------------------------------ 表示ライン
-    @ui.refreshable_method
-    def lines_panel(self) -> None:
-        state, ctx = self.s, self.ctx
-        with self.expander("lines", "表示ライン", not bool(self.job)):
-            ui.button("標準の線に戻す", on_click=lambda: self.switch_mode(not ctx["rear_mode"]))
-            caption("線はプレビュー上の丸、またはシャフト・ヒップの線をドラッグして動かせます。")
-            if state["camera_mode"] == "back":
-                ui.checkbox("P1の胸・腰の基準線（白点線・太さ2）", value=state["show_p1_reference"],
-                            on_change=lambda e: self.set_and_clear("show_p1_reference", e.value, "lines_panel"))
-            if "tilt" in ctx["enabled"]:
-                ui.select(["左", "右"], value=state["target_side"], label="目標方向（画面上）",
-                          on_change=lambda e: self.set_and_clear("target_side", e.value, "lines_panel")) \
-                    .classes("w-full").tooltip("胸が腰より目標側なら正、反対側ならマイナスです。")
-            ui.select(P_CODES, value=state["custom_positions"], multiple=True, label="共通の手描き図形を表示するP",
-                      on_change=lambda e: self.set_and_clear("custom_positions", list(e.value or []), "lines_panel")) \
-                .props("use-chips").classes("w-full").tooltip("未選択なら全フレームに表示します。")
-            with self.expander("load_details", "読み込みの詳細設定"):
-                ui.checkbox("AI骨格解析を行う", value=state["do_ai"],
-                            on_change=lambda e: state.__setitem__("do_ai", e.value))
-                ui.select({720: "720px", 960: "960px"}, value=state["max_side"], label="解析用動画の長辺",
-                          on_change=lambda e: self.set_max_side(e.value)).classes("w-full")
-                caption("解析用動画のフレームレートは最大60fpsです。")
 
     def set_max_side(self, value) -> None:
         self.s["max_side"] = value
@@ -934,7 +948,7 @@ class GolfPage:
             if line in ("spine", "tilt"):
                 caption("「線を動かす」で、胸・腰の点をドラッグすると角度が変わります。中央の白い点をドラッグすると、角度を保ったまま移動できます。")
             if line == "tilt":
-                caption("白い点線が垂直＝0°です。胸が腰より目標側なら正、反対側ならマイナスで表示します。目標方向は「撮影方向・表示ライン」で変更できます。")
+                caption("白い点線が垂直＝0°です。胸が腰より目標側なら正、反対側ならマイナスで表示します。目標方向は「ライン設定」で変更できます。")
             if line == "back_vertical":
                 caption("P1の頭頂から足元までを目安にした垂直線です。丸をドラッグすると左右に移動します。")
             for line_code, points, part in (
@@ -1720,7 +1734,6 @@ class GolfPage:
             state[key] = value
         state["restore_view"] = uuid.uuid4().hex
         self.open["upload"] = False
-        self.open["lines"] = False
 
     def save_workspace(self) -> None:
         state = self.s
