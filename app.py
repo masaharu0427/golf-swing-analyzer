@@ -16,13 +16,14 @@ import tempfile
 import time
 import uuid
 
-import cv2
+import cpu_limits  # noqa: F401  Sets thread counts before cv2 / numpy load (see core.py).
+import cv2  # noqa: E402
 from fastapi.responses import HTMLResponse
 from nicegui import Client, app, run, ui
 from PIL import Image
 
 from core import (
-    COLORS, DEFAULT_LINES, DEFAULT_PHASE_NOTE_COLOR, DEFAULT_PHASE_NOTE_POSITION,
+    CPU_THREADS, COLORS, DEFAULT_LINES, DEFAULT_PHASE_NOTE_COLOR, DEFAULT_PHASE_NOTE_POSITION,
     DEFAULT_PHASE_NOTE_SIZE, DEFAULT_TARGET_SIDE, FRONT_DEFAULT_LINES, FRONT_ONLY_LINES,
     KNEE_LANDMARKS, LINE_NAMES, LINE_WIDTHS, P_CODES, PELVIS_PROFILE_LABELS, PHASE_NOTE_MAX_CHARS,
     PHASE_NOTE_SIZES, REAR_ONLY_LINES, RIGHT_LEG_POINTS, SPORTSBOX_IRON_LABELS, SPORTSBOX_METRICS,
@@ -38,6 +39,8 @@ from core import (
 from web_components import (
     BRIDGE_JS, CALIBRATION_HTML, EDITOR_HTML, WORKSPACE_ID_JS, upload_html,
 )
+
+print(f"[Golf] compute threads: {CPU_THREADS} (host CPUs: {os.cpu_count()})", flush=True)
 
 JOBS_ROOT = Path(tempfile.gettempdir()) / "golf-swing-jobs"
 JOBS_ROOT.mkdir(parents=True, exist_ok=True)
@@ -518,6 +521,7 @@ class GolfPage:
         warnings: list[str] = []
 
         def work():
+            started = time.monotonic()
             suffix = Path(uploaded.name).suffix.lower()
             if not re.fullmatch(r"\.[a-z0-9]{1,8}", suffix):
                 suffix = ".mp4"
@@ -535,6 +539,7 @@ class GolfPage:
                 info = normalize_video(source, path, max_side)
             if info["seconds"] > 60:
                 raise ValueError("1回のスイングを60秒以内に切り出してから読み込んでください。")
+            converted = time.monotonic()
             poses = [None] * info["frames"]
             if do_ai:
                 try:
@@ -543,6 +548,10 @@ class GolfPage:
                     poses = poses[:info["frames"]] + [None] * max(0, info["frames"] - len(poses))
                 except Exception as exc:
                     warnings.append(f"骨格解析ができませんでした：{exc}\nシャフト・ヒップと手描き線は利用できます。")
+            done = time.monotonic()
+            print(f"[Golf] {info['width']}x{info['height']} {info['frames']}コマ: 変換 {converted - started:.1f}s / "
+                  f"骨格解析 {done - converted:.1f}s ({(done - converted) / max(1, info['frames']) * 1000:.0f}ms/コマ)",
+                  flush=True)
             job = build_job(path, info, poses, folder, uploaded.name, left_handed=left_handed)
             if original_hash:
                 job["original_sha256"] = original_hash
@@ -1556,11 +1565,13 @@ class GolfPage:
         self.start_busy("export", "動画を作成しています…")
 
         def work():
+            started = time.monotonic()
             original = None
             if export_resolution == "元の解像度":
                 self.progress(0, "元の解像度で書き出す準備をしています…")
                 original = prepare_original_export(job, original_upload)
             output_path = export_video(job, cfg, durations, custom_positions, self.progress, original=original)
+            print(f"[Golf] 分析動画の作成 {time.monotonic() - started:.1f}s", flush=True)
             return output_path, original
 
         try:

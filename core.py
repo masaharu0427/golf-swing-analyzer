@@ -15,10 +15,18 @@ import urllib.request
 import uuid
 import zipfile
 
-import cv2
-import imageio_ffmpeg
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from cpu_limits import configure_threads
+
+# Match thread pools to the CPUs the container may use (see cpu_limits.py).
+CPU_THREADS = configure_threads()  # Must run before cv2 / numpy are imported.
+FFMPEG_THREADS = str(CPU_THREADS)
+
+import cv2  # noqa: E402
+import imageio_ffmpeg  # noqa: E402
+import numpy as np  # noqa: E402
+from PIL import Image, ImageDraw, ImageFont, ImageOps  # noqa: E402
+
+cv2.setNumThreads(CPU_THREADS)
 
 
 P_CODES = [f"P{i}" for i in range(1, 11)]
@@ -113,7 +121,7 @@ def normalize_video(src: Path, dest: Path, max_side: int | None = 960) -> dict:
         pixel_format = "yuv420p"
     run_ffmpeg(["-i", src, "-map", "0:v:0", "-vf", filters, "-an", "-c:v", "libx264",
                 "-preset", "veryfast", "-crf", "20", "-pix_fmt", pixel_format, "-movflags",
-                "+faststart", "-threads", "2", dest])
+                "+faststart", "-threads", FFMPEG_THREADS, dest])
     return video_info(dest)
 
 
@@ -983,7 +991,7 @@ def export_video(job: dict, cfg: dict, durations: dict[str, float], custom_posit
             "-f", "rawvideo", "-pix_fmt", "bgr24", "-video_size", f"{width}x{height}",
             "-framerate", str(info["fps"]), "-i", "pipe:0", "-an", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", "20", "-pix_fmt", pixel_format, "-movflags",
-            "+faststart", "-threads", "2", str(final)]
+            "+faststart", "-threads", FFMPEG_THREADS, str(final)]
     try:
         with tempfile.TemporaryFile() as errors, subprocess.Popen(
             args, stdin=subprocess.PIPE, stderr=errors,
