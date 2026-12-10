@@ -186,6 +186,16 @@ def iframe(page: str, key: str, *, height: int = 0) -> ui.element:
         .classes("golf-frame").style(f"height:{height}px")
 
 
+def analysis_time_text(job: dict) -> str:
+    times = job.get("analysis_seconds") or {}
+    convert, pose = times.get("convert"), times.get("pose")
+    if convert is None:
+        return ""
+    if pose is None:
+        return f"解析時間 {convert:.1f}秒（変換のみ・骨格解析なし）"
+    return f"解析時間 {convert + pose:.1f}秒（変換 {convert:.1f}秒・骨格解析 {pose:.1f}秒）"
+
+
 def caption(text: str) -> ui.label:
     return ui.label(text).classes("golf-caption")
 
@@ -504,7 +514,8 @@ class GolfPage:
         self.s["camera_mode"] = "front" if front else "back"
         self.s["enabled_lines"] = (FRONT_DEFAULT_LINES if front else DEFAULT_LINES)[:]
         self.clear_outputs()
-        self.update()
+        # Also redraw the 撮影方向 choice in 動画の取り込み so both places agree.
+        self.update(upload=True)
 
     async def load_video(self) -> None:
         uploaded = self.current_upload()
@@ -553,6 +564,8 @@ class GolfPage:
                   f"骨格解析 {done - converted:.1f}s ({(done - converted) / max(1, info['frames']) * 1000:.0f}ms/コマ)",
                   flush=True)
             job = build_job(path, info, poses, folder, uploaded.name, left_handed=left_handed)
+            job["analysis_seconds"] = {"convert": round(converted - started, 1),
+                                       "pose": round(done - converted, 1) if do_ai else None}
             if original_hash:
                 job["original_sha256"] = original_hash
             return job, poses
@@ -573,7 +586,8 @@ class GolfPage:
         if previous:
             shutil.rmtree(previous["folder"], ignore_errors=True)
         self.msg["upload"] = [("warning", text) for text in warnings] + [
-            ("success", f"読み込み完了　{sum(p is not None for p in poses)}/{len(poses)}コマで骨格を検出")]
+            ("success", f"読み込み完了　{sum(p is not None for p in poses)}/{len(poses)}コマで骨格を検出"
+                        f"　{analysis_time_text(job)}")]
         self.open["upload"] = False
         self.open["lines"] = False
         self.calibration_sent = None
@@ -1238,6 +1252,15 @@ class GolfPage:
         if not self.job:
             return
         subheader("プレビュー")
+        if self.job.get("analysis_seconds"):
+            caption(analysis_time_text(self.job))
+        rear_mode = self.s["camera_mode"] == "back"
+        with ui.row().classes("items-center gap-2"):
+            ui.label("撮影方向").classes("text-sm")
+            ui.radio(["正面撮影", "後方撮影"], value="後方撮影" if rear_mode else "正面撮影",
+                     on_change=lambda e: self.switch_mode(e.value == "正面撮影")).props("inline dense")
+        caption("撮影方向を間違えた場合は、ここで切り替えられます。解析し直す必要はありません。"
+                "表示ラインはその撮影方向の標準に戻ります。")
         if self.s.get("restore_view"):
             caption("前回の編集内容を復元しました。")
         if self.s.get("workspace_save_failed"):
