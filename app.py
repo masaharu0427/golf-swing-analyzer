@@ -241,6 +241,23 @@ class GolfPage:
         self.default_mobile = bool(re.search(r"Android|iPhone|iPad|iPod|Mobile", user_agent, re.I))
 
     # ------------------------------------------------------------------ helpers
+    # A handler runs in the slot of the element that fired it. When a redraw replaces that
+    # element, ui.notify / ui.run_javascript / ui.download would fail with "The parent element
+    # this slot belongs to has been deleted", so they always go through the client instead.
+    def js(self, code: str) -> None:
+        if self.alive():
+            self.client.run_javascript(code)
+
+    def notify(self, *args, **kwargs) -> None:
+        if self.alive():
+            with self.client:
+                ui.notify(*args, **kwargs)
+
+    def download(self, *args, **kwargs) -> None:
+        if self.alive():
+            with self.client:
+                ui.download(*args, **kwargs)
+
     def alive(self) -> bool:
         return self.client.id in Client.instances
 
@@ -393,31 +410,32 @@ class GolfPage:
         """Redraw everything that depends on the current state."""
         if not self.alive():
             return
-        started = time.monotonic()
-        self.ctx = self.prepare()
-        # The preview first, so a change shows up right away; the panels follow.
-        self.render_editor()
-        if upload:
-            self.upload_section.refresh()
-        else:
-            self.upload_status.refresh()
-        if sportsbox:
-            self.sportsbox_panel.refresh()
-        for name in ("adjust_panel", "text_panel", "pelvis_top", "pelvis_results",
-                     "preview_header", "preview_footer", "phase_list", "export_settings", "export_plan",
-                     "export_outputs"):
-            if name not in skip:
-                try:
-                    getattr(self, name).refresh()
-                except Exception:  # One broken panel must not stop the others (e.g. the video).
-                    print(f"[Golf] 画面の更新エラー（{name}）\n{traceback.format_exc()}", flush=True)
-        if export_original:
-            self.export_original.refresh()
-        self.sync_visibility()
-        self.save_workspace()
-        elapsed = time.monotonic() - started
-        if elapsed > .5:
-            print(f"[Golf] 画面の更新 {elapsed:.1f}s", flush=True)
+        with self.client:  # See js() above: the firing element may be gone after a redraw.
+            started = time.monotonic()
+            self.ctx = self.prepare()
+            # The preview first, so a change shows up right away; the panels follow.
+            self.render_editor()
+            if upload:
+                self.upload_section.refresh()
+            else:
+                self.upload_status.refresh()
+            if sportsbox:
+                self.sportsbox_panel.refresh()
+            for name in ("adjust_panel", "text_panel", "pelvis_top", "pelvis_results",
+                         "preview_header", "preview_footer", "phase_list", "export_settings", "export_plan",
+                         "export_outputs"):
+                if name not in skip:
+                    try:
+                        getattr(self, name).refresh()
+                    except Exception:  # One broken panel must not stop the others (e.g. the video).
+                        print(f"[Golf] 画面の更新エラー（{name}）\n{traceback.format_exc()}", flush=True)
+            if export_original:
+                self.export_original.refresh()
+            self.sync_visibility()
+            self.save_workspace()
+            elapsed = time.monotonic() - started
+            if elapsed > .5:
+                print(f"[Golf] 画面の更新 {elapsed:.1f}s", flush=True)
 
     # ------------------------------------------------------------------ upload section
     @ui.refreshable_method
@@ -442,7 +460,7 @@ class GolfPage:
             else:
                 ui.upload(label="動画を選択", auto_upload=True, max_files=1,
                           max_file_size=200 * 1024 * 1024, on_upload=self.on_normal_upload,
-                          on_rejected=lambda: ui.notify("200 MB以下の動画を選んでください。", type="warning")) \
+                          on_rejected=lambda: self.notify("200 MB以下の動画を選んでください。", type="warning")) \
                     .props("flat bordered").classes("w-full")
                 caption("ファイル名が出ない場合は、上の「Android向け（分割送信）」を選んでください。")
             with self.expander("load_details", "読み込みの詳細設定"):
@@ -491,7 +509,7 @@ class GolfPage:
     def send_upload_args(self, key: str) -> None:
         slot = self.uploads[key]
         max_side = slot["max_side"]() if callable(slot["max_side"]) else slot["max_side"]
-        ui.run_javascript(f"StBridge.render({json.dumps(key)}, {json.dumps(upload_args(slot['state'], max_side))})")
+        self.js(f"StBridge.render({json.dumps(key)}, {json.dumps(upload_args(slot['state'], max_side))})")
 
     def on_upload_event(self, key: str, value) -> None:
         slot = self.uploads.get(key)
@@ -516,7 +534,7 @@ class GolfPage:
         # Read right away: the uploaded file is closed when the upload request ends.
         data = e.content.read()
         if not data:
-            ui.notify("動画が空です。端末に保存した動画を選び直してください。", type="warning")
+            self.notify("動画が空です。端末に保存した動画を選び直してください。", type="warning")
             return
         self.s["normal_upload"] = FileUpload(e.name or "swing.mp4", data)
         self.upload_status.refresh()
@@ -533,7 +551,7 @@ class GolfPage:
         # Also redraw the 撮影方向 choice in 動画の取り込み so both places agree.
         self.update(upload=True)
         if self.job:
-            ui.notify(f"{'正面' if front else '後方'}撮影の表示ラインに切り替えました")
+            self.notify(f"{'正面' if front else '後方'}撮影の表示ラインに切り替えました")
 
     async def load_video(self) -> None:
         uploaded = self.current_upload()
@@ -627,7 +645,7 @@ class GolfPage:
                 colors[line] = color.upper()
                 swatch.style(f"background-color:{colors[line]} !important")
 
-        with ui.dialog() as dialog, ui.card().classes("golf-dialog"):
+        with self.client, ui.dialog() as dialog, ui.card().classes("golf-dialog"):
             with ui.row().classes("w-full items-center no-wrap"):
                 ui.label("ライン設定").classes("golf-subheader flex-1")
                 ui.button(icon="close", on_click=dialog.close).props('flat round aria-label="閉じる"')
@@ -1186,7 +1204,7 @@ class GolfPage:
     def send_calibration(self, data: dict, force: bool = False) -> None:
         signature = (data["scene"], json.dumps(data["points"]), data["can_undo"])
         if force or self.calibration_sent != signature:
-            ui.run_javascript(f"StBridge.render('calibration', {json.dumps({'data': data})})")
+            self.js(f"StBridge.render('calibration', {json.dumps({'data': data})})")
         self.calibration_sent = signature
 
     @ui.refreshable_method
@@ -1336,7 +1354,7 @@ class GolfPage:
         try:
             jpg = self.frame_jpeg(job["path"], frame_index)
         except ValueError as exc:
-            ui.notify(str(exc), type="warning")
+            self.notify(str(exc), type="warning")
             return
         note_image = None
         if note and (overlay := phase_note_overlay(note, (info["width"], info["height"]), note_style)):
@@ -1368,7 +1386,7 @@ class GolfPage:
             note_image=note_image, note_position=note_positions.get(code, DEFAULT_PHASE_NOTE_POSITION),
             restore_view=self.s.get("restore_view"), ack=job["last_event"],
         )
-        ui.run_javascript(f"StBridge.render('editor', {json.dumps(args)})")
+        self.js(f"StBridge.render('editor', {json.dumps(args)})")
 
     @ui.refreshable_method
     def preview_footer(self) -> None:
@@ -1619,7 +1637,7 @@ class GolfPage:
             if job.get("output_resolution"):
                 width, height = job["output_resolution"]
                 caption(f"書き出し解像度 {width} × {height}")
-            ui.button("分析動画を保存（MP4）", on_click=lambda: ui.download(url, name + "_analyzed.mp4")) \
+            ui.button("分析動画を保存（MP4）", on_click=lambda: self.download(url, name + "_analyzed.mp4")) \
                 .classes("w-full")
             caption("分析動画は音声なしです。スマホで保存する場合はダウンロードしたファイルを確認してください。")
         images = job.get("output_images")
@@ -1627,16 +1645,16 @@ class GolfPage:
             folder = Path(images["folder"])
             with ui.row().classes("w-full no-wrap"):
                 ui.button("静止画一式を保存（ZIP）",
-                          on_click=lambda: ui.download(folder / "snapshots.zip", name + "_snapshots.zip")) \
+                          on_click=lambda: self.download(folder / "snapshots.zip", name + "_snapshots.zip")) \
                     .classes("flex-1")
                 ui.button("連続写真を保存（PNG）",
-                          on_click=lambda: ui.download(folder / "sequence.png", name + "_sequence.png")) \
+                          on_click=lambda: self.download(folder / "sequence.png", name + "_sequence.png")) \
                     .classes("flex-1")
             ui.image(png_data_url((folder / "sequence.png").read_bytes())).classes("w-full")
             caption("連続写真")
             with self.expander("single_images", "個別の静止画を保存"):
                 for p in images["codes"]:
-                    ui.button(p + "を保存", on_click=lambda p=p: ui.download(folder / f"{p}.png", f"{name}_{p}.png")) \
+                    ui.button(p + "を保存", on_click=lambda p=p: self.download(folder / f"{p}.png", f"{name}_{p}.png")) \
                         .props("flat")
 
     async def make_video(self) -> None:
@@ -1680,9 +1698,9 @@ class GolfPage:
             self.end_busy()
         self.update(export_original=True)
         if job.get("output_video") and self.alive():
-            ui.notify("分析動画を作成しました")
+            self.notify("分析動画を作成しました")
             # The video is at the bottom of the page; bring it into view.
-            ui.run_javascript("setTimeout(() => document.querySelector('.golf-output-video')"
+            self.js("setTimeout(() => document.querySelector('.golf-output-video')"
                               "?.scrollIntoView({behavior: 'smooth', block: 'center'}), 300)")
 
     async def make_images(self) -> None:
@@ -1735,7 +1753,7 @@ class GolfPage:
     # ------------------------------------------------------------------ workspace (survives a reload)
     async def restore_workspace(self) -> None:
         try:
-            workspace_id = await ui.run_javascript(WORKSPACE_ID_JS, timeout=10)
+            workspace_id = await self.client.run_javascript(WORKSPACE_ID_JS, timeout=10)
         except TimeoutError:
             workspace_id = None
         state = self.s
