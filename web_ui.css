@@ -45,8 +45,13 @@ html, body, body.body--dark {background: var(--golf-bg) !important; color: var(-
 .golf-dialog {width: min(560px, 96vw); max-width: 96vw; background: var(--golf-panel) !important;}
 .golf-line-row {width: 100%; flex-wrap: nowrap; gap: .45rem; align-items: center;}
 .golf-line-name {flex: 1 1 0; min-width: 0; font-size: .86rem; overflow-wrap: anywhere;}
-.golf-line-color {flex: 0 0 120px; width: 120px;}
-.golf-line-width {flex: 0 0 94px; width: 94px;}
+/* Colored square that opens the color picker. */
+.golf-swatch {flex: 0 0 56px; width: 56px; height: 52px; min-height: 52px !important; padding: 0;
+              border-radius: 10px; border: 1px solid #41616a;}
+.golf-swatch:focus-visible {outline: 2px solid var(--golf-accent); outline-offset: 2px;}
+.golf-line-width {flex: 0 0 116px; width: 116px;}
+.golf-line-width .q-field__control {background: var(--golf-control); border-radius: 10px;}
+.golf-divider {border-top: 1px solid var(--golf-border); width: 100%; margin: .35rem 0;}
 /* Page scrollbar for touch screens */
 #golf-rail {position: fixed; top: 1rem; bottom: max(8px, env(safe-area-inset-bottom));
             right: max(3px, env(safe-area-inset-right)); width: 28px; z-index: 3000;
