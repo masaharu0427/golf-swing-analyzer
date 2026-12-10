@@ -391,7 +391,10 @@ class GolfPage:
         """Redraw everything that depends on the current state."""
         if not self.alive():
             return
+        started = time.monotonic()
         self.ctx = self.prepare()
+        # The preview first, so a change shows up right away; the panels follow.
+        self.render_editor()
         if upload:
             self.upload_section.refresh()
         else:
@@ -405,9 +408,11 @@ class GolfPage:
                 getattr(self, name).refresh()
         if export_original:
             self.export_original.refresh()
-        self.render_editor()
         self.sync_visibility()
         self.save_workspace()
+        elapsed = time.monotonic() - started
+        if elapsed > .5:
+            print(f"[Golf] 画面の更新 {elapsed:.1f}s", flush=True)
 
     # ------------------------------------------------------------------ upload section
     @ui.refreshable_method
@@ -516,6 +521,8 @@ class GolfPage:
         self.clear_outputs()
         # Also redraw the 撮影方向 choice in 動画の取り込み so both places agree.
         self.update(upload=True)
+        if self.job:
+            ui.notify(f"{'正面' if front else '後方'}撮影の表示ラインに切り替えました")
 
     async def load_video(self) -> None:
         uploaded = self.current_upload()
@@ -1349,30 +1356,48 @@ class GolfPage:
         self.save_workspace()
 
     @ui.refreshable_method
-    def phase_list(self) -> None:
+    async def phase_list(self) -> None:
+        """P1〜P10 thumbnails. They are drawn in a worker thread so the page stays responsive."""
         job, ctx = self.job, self.ctx
         if not job or not self.s.get("show_phase_list"):
             return
+        self.phase_list_generation = generation = getattr(self, "phase_list_generation", 0) + 1
         cfg, custom_positions = ctx["cfg"], ctx["custom_positions"]
         notes = job.get("phase_notes", {})
         note_positions = job.get("phase_note_positions", {})
         note_styles = job.get("phase_note_styles", {})
-        with ui.element("div").classes("golf-grid").style("--cols:5"):
-            for p in P_CODES:
-                idx = job["p_frames"][p]
+        # Everything that reads the job is gathered here; only drawing runs in the thread.
+        items = [(p, job["p_frames"][p], primitives_for(job, job["p_frames"][p], cfg, p, custom_positions),
+                  sportsbox_overlay(job, p), notes.get(p, ""), note_positions.get(p, DEFAULT_PHASE_NOTE_POSITION),
+                  note_styles.get(p), pelvis_overlay(job, p)) for p in P_CODES]
+        path, pelvis_position = job["path"], job.get("pelvis_text_position")
+        grid = ui.element("div").classes("golf-grid").style("--cols:5")
+        with grid:
+            caption("P1〜P10の一覧を作成しています…")
+
+        def draw() -> list[str]:
+            images = []
+            for p, idx, primitives, sportsbox, note, note_position, note_style, pelvis_text in items:
                 preview = draw_annotations(
-                    read_frame(job["path"], idx), primitives_for(job, idx, cfg, p, custom_positions),
-                    p, sportsbox_overlay(job, p), phase_note=notes.get(p, ""),
-                    note_position=note_positions.get(p, DEFAULT_PHASE_NOTE_POSITION),
-                    note_style=note_styles.get(p), pelvis_text=pelvis_overlay(job, p),
-                    pelvis_position=job.get("pelvis_text_position"),
+                    read_frame(path, idx), primitives, p, sportsbox, phase_note=note,
+                    note_position=note_position, note_style=note_style, pelvis_text=pelvis_text,
+                    pelvis_position=pelvis_position,
                 )
                 height, width = preview.shape[:2]
                 scale = min(1., 480 / max(height, width))
                 small = cv2.resize(preview, (max(1, round(width * scale)), max(1, round(height * scale))))
                 ok, jpg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                images.append("data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode())
+            return images
+
+        images = await run.io_bound(draw)
+        if generation != self.phase_list_generation or grid.is_deleted:
+            return  # A newer list was requested meanwhile.
+        grid.clear()
+        with grid:
+            for (p, idx, *_), image in zip(items, images):
                 with ui.column().classes("gap-0 min-w-0"):
-                    ui.image("data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode()).classes("w-full")
+                    ui.image(image).classes("w-full")
                     caption(f"{p} {idx}コマ")
 
     # ------------------------------------------------------------------ editor events
