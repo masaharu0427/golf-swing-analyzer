@@ -1,6 +1,6 @@
 # ゴルフスイング分析　UIテスト版
 
-現行のStreamlit版（GitHubコミット `703734d`）を基にしたテスト用のフォルダです。
+現行のStreamlit版（GitHubコミット `703734d`）を基にしたテスト用のフォルダです。現在は画面を NiceGUI に移行しています。
 
 ## Windowsで試す
 
@@ -21,4 +21,4 @@
 
 ## 別のWebアドレスで試す場合
 
-このフォルダのファイルを新しいGitHubリポジトリに置きます。隠しフォルダの `.streamlit` も含めます。Streamlit Community Cloudでそのリポジトリを選び、エントリーポイントを `app.py` にすると、現行版と別のURLで試せます。
+このフォルダのファイルを新しいGitHubリポジトリ、または Hugging Face の Docker 形式の Space に置きます。Space では `Dockerfile` からビルドされ、ポート 7860 で起動します。

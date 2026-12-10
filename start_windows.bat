@@ -29,7 +29,9 @@ if not exist ".venv\golf-dependencies-installed" (
     if errorlevel 1 goto failed
     type nul > ".venv\golf-dependencies-installed"
 )
-"%GOLF_PYTHON%" -m streamlit run app.py --server.address 127.0.0.1
+set "HOST=127.0.0.1"
+start "" "http://localhost:7860"
+"%GOLF_PYTHON%" app.py
 if errorlevel 1 goto failed
 exit /b 0
 
