@@ -235,6 +235,7 @@ class GolfPage:
         self.uploads: dict[str, dict] = {}  # iframe key -> upload slot
         self.calibration_sent = None
         self.frame_cache: dict = {}
+        self.adjust_chosen = False  # Whether a line was picked in 「ラインの調整」 on this screen.
         user_agent = client.request.headers.get("user-agent", "") if client.request else ""
         self.default_mobile = bool(re.search(r"Android|iPhone|iPad|iPod|Mobile", user_agent, re.I))
 
@@ -348,7 +349,8 @@ class GolfPage:
             self.upload_section()
             with ui.element("div").classes("golf-workspace"):
                 with ui.column().classes("golf-preview-col"):
-                    self.line_button = ui.button("ライン設定", on_click=self.open_line_settings).classes("w-full")
+                    self.line_button = ui.button("ライン設定", on_click=self.open_line_settings) \
+                        .props("no-caps unelevated").classes("golf-panel-button w-full")
                     self.adjust_panel()
                     self.preview_header()
                     self.editor_holder = ui.column().classes("w-full gap-0")
@@ -594,6 +596,7 @@ class GolfPage:
         previous = self.job
         state["job"] = job
         state["active_p"] = "P1"
+        self.adjust_chosen = False
         state.pop("restore_view", None)
         if previous:
             shutil.rmtree(previous["folder"], ignore_errors=True)
@@ -940,22 +943,26 @@ class GolfPage:
         options = enabled or ["shaft"]
         line = state["active_line"]
         style = state["styles"][line]
+        chosen = self.adjust_chosen  # Until a line is picked, the button just reads 「ラインの調整」.
         # The line to adjust is chosen from a pop-up list under the button.
-        with ui.button().props("no-caps align=left").classes("golf-adjust-button w-full"):
+        with ui.button().props("no-caps unelevated align=left").classes("golf-panel-button golf-adjust-button w-full"):
             ui.label("ラインの調整").classes("golf-adjust-title")
-            ui.element("span").classes("golf-dot").style(f"background-color:{style['color']}")
-            ui.label(LINE_NAMES[line]).classes("golf-adjust-current")
+            if chosen:
+                ui.element("span").classes("golf-dot").style(f"background-color:{style['color']}")
+                ui.label(LINE_NAMES[line]).classes("golf-adjust-current")
+            else:
+                ui.element("span").classes("flex-1")
             ui.icon("expand_more")
             with ui.menu().props("fit").classes("golf-adjust-menu"):
                 for option in options:
                     with ui.menu_item(on_click=lambda option=option: self.set_active_line(option)) \
-                            .classes("golf-adjust-item" + (" active" if option == line else "")):
+                            .classes("golf-adjust-item" + (" active" if chosen and option == line else "")):
                         ui.element("span").classes("golf-dot").style(
                             f"background-color:{state['styles'][option]['color']}")
                         ui.label(LINE_NAMES[option]).classes("flex-1")
-                        if option == line:
+                        if chosen and option == line:
                             ui.icon("check")
-        with ui.column().classes("golf-adjust-body w-full"):
+        with ui.column().classes("golf-adjust-body w-full").style("" if chosen else "display:none"):
             if line == "head":
                 caption("点線の円はP1の基準位置、もう1つの円は頭の動きに追従します。丸をドラッグすると基準位置・大きさを調整できます。")
             if line in ("spine", "tilt"):
@@ -1007,6 +1014,7 @@ class GolfPage:
 
     def set_active_line(self, value) -> None:
         self.s["active_line"] = value
+        self.adjust_chosen = True
         self.update()
 
     def set_style(self, line: str, name: str, value) -> None:

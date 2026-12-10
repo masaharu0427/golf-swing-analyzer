@@ -73,8 +73,12 @@ html, body, body.body--dark {background: var(--golf-bg) !important; color: var(-
     .nicegui-content {padding-right: max(2rem, calc(1.6rem + env(safe-area-inset-right)));}
 }
 /* ラインの調整: button that opens the pop-up list of lines */
-.golf-adjust-button {background: var(--golf-panel) !important; color: var(--golf-text) !important;
-                     border: 1px solid #30474e; border-radius: 12px; padding: .35rem .85rem;}
+/* ライン設定 and ラインの調整: same dark look as the panels and other controls. */
+.q-btn.golf-panel-button, .q-btn.bg-primary.golf-panel-button {
+    background: var(--golf-panel) !important; color: var(--golf-text) !important;
+    border: 1px solid #30474e; border-radius: 12px; padding: .35rem .85rem; font-weight: 600;}
+.q-btn.golf-panel-button:hover {background: var(--golf-control) !important;}
+.q-btn.golf-panel-button .q-icon {color: var(--golf-muted);}
 .golf-adjust-button .q-btn__content {width: 100%; flex-wrap: nowrap; gap: .55rem; justify-content: flex-start;}
 .golf-adjust-title {font-weight: 600; white-space: nowrap;}
 .golf-adjust-current {flex: 1 1 auto; min-width: 0; text-align: left; color: var(--golf-muted);
