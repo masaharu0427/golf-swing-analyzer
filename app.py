@@ -937,12 +937,25 @@ class GolfPage:
         if not job:
             return
         enabled = ctx["enabled"]
-        with self.expander("adjust", "ラインの調整"):
-            options = enabled or ["shaft"]
-            ui.select({k: LINE_NAMES[k] for k in options}, value=state["active_line"], label="調整する線",
-                      on_change=lambda e: self.set_active_line(e.value)).classes("w-full")
-            line = state["active_line"]
-            style = state["styles"][line]
+        options = enabled or ["shaft"]
+        line = state["active_line"]
+        style = state["styles"][line]
+        # The line to adjust is chosen from a pop-up list under the button.
+        with ui.button().props("no-caps align=left").classes("golf-adjust-button w-full"):
+            ui.label("ラインの調整").classes("golf-adjust-title")
+            ui.element("span").classes("golf-dot").style(f"background-color:{style['color']}")
+            ui.label(LINE_NAMES[line]).classes("golf-adjust-current")
+            ui.icon("expand_more")
+            with ui.menu().props("fit").classes("golf-adjust-menu"):
+                for option in options:
+                    with ui.menu_item(on_click=lambda option=option: self.set_active_line(option)) \
+                            .classes("golf-adjust-item" + (" active" if option == line else "")):
+                        ui.element("span").classes("golf-dot").style(
+                            f"background-color:{state['styles'][option]['color']}")
+                        ui.label(LINE_NAMES[option]).classes("flex-1")
+                        if option == line:
+                            ui.icon("check")
+        with ui.column().classes("golf-adjust-body w-full"):
             if line == "head":
                 caption("点線の円はP1の基準位置、もう1つの円は頭の動きに追従します。丸をドラッグすると基準位置・大きさを調整できます。")
             if line in ("spine", "tilt"):

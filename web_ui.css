@@ -72,3 +72,15 @@ html, body, body.body--dark {background: var(--golf-bg) !important; color: var(-
 @media (pointer: coarse) {
     .nicegui-content {padding-right: max(2rem, calc(1.6rem + env(safe-area-inset-right)));}
 }
+/* ラインの調整: button that opens the pop-up list of lines */
+.golf-adjust-button {background: var(--golf-panel) !important; color: var(--golf-text) !important;
+                     border: 1px solid #30474e; border-radius: 12px; padding: .35rem .85rem;}
+.golf-adjust-button .q-btn__content {width: 100%; flex-wrap: nowrap; gap: .55rem; justify-content: flex-start;}
+.golf-adjust-title {font-weight: 600; white-space: nowrap;}
+.golf-adjust-current {flex: 1 1 auto; min-width: 0; text-align: left; color: var(--golf-muted);
+                      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+.golf-dot {flex: 0 0 18px; width: 18px; height: 18px; border-radius: 5px; border: 1px solid #41616a; display: inline-block;}
+.golf-adjust-menu {background: var(--golf-panel) !important; color: var(--golf-text); max-height: 70vh;}
+.golf-adjust-item {gap: .6rem; align-items: center; min-height: 48px;}
+.golf-adjust-item.active {background: var(--golf-control);}
+.golf-adjust-body {gap: .5rem; padding: 0 .25rem;}
