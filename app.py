@@ -14,12 +14,13 @@ import re
 import shutil
 import tempfile
 import time
+import traceback
 import uuid
 
 import cpu_limits  # noqa: F401  Sets thread counts before cv2 / numpy load (see core.py).
 import cv2  # noqa: E402
 from fastapi.responses import HTMLResponse
-from nicegui import Client, app, run, ui
+from nicegui import Client, app, background_tasks, run, ui
 from PIL import Image
 
 from core import (
@@ -357,7 +358,7 @@ class GolfPage:
                     with self.editor_holder:
                         iframe("editor", "editor", height=640)
                     self.preview_footer()
-                    self.phase_list()
+                    background_tasks.create(self.phase_list(), name="phase list")
                 with ui.column().classes("golf-controls-col"):
                     self.sportsbox_panel()
                     self.text_panel()
@@ -406,7 +407,10 @@ class GolfPage:
                      "preview_header", "preview_footer", "phase_list", "export_settings", "export_plan",
                      "export_outputs"):
             if name not in skip:
-                getattr(self, name).refresh()
+                try:
+                    getattr(self, name).refresh()
+                except Exception:  # One broken panel must not stop the others (e.g. the video).
+                    print(f"[Golf] 画面の更新エラー（{name}）\n{traceback.format_exc()}", flush=True)
         if export_original:
             self.export_original.refresh()
         self.sync_visibility()
@@ -1611,7 +1615,7 @@ class GolfPage:
         if output and Path(output).is_file():
             relative = Path(output).relative_to(JOBS_ROOT).as_posix()
             url = f"{MEDIA_URL}/{relative}"
-            ui.video(url).classes("w-full").style("max-height:80vh")
+            ui.video(url).classes("w-full golf-output-video").style("max-height:80vh")
             if job.get("output_resolution"):
                 width, height = job["output_resolution"]
                 caption(f"書き出し解像度 {width} × {height}")
@@ -1670,10 +1674,16 @@ class GolfPage:
             job["output_resolution"] = [exported["width"], exported["height"]]
             self.msg["export"] = [("success", "動画を作成しました。下のボタンで保存してください。")]
         except Exception as exc:
+            print(f"[Golf] 分析動画の作成エラー\n{traceback.format_exc()}", flush=True)
             self.msg["export"] = [("error", str(exc))]
         finally:
             self.end_busy()
         self.update(export_original=True)
+        if job.get("output_video") and self.alive():
+            ui.notify("分析動画を作成しました")
+            # The video is at the bottom of the page; bring it into view.
+            ui.run_javascript("setTimeout(() => document.querySelector('.golf-output-video')"
+                              "?.scrollIntoView({behavior: 'smooth', block: 'center'}), 300)")
 
     async def make_images(self) -> None:
         job, ctx = self.job, self.ctx
