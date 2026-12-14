@@ -1122,17 +1122,17 @@ def accept_editor_event(job: dict,event: dict | None,phase: str,frame: int) -> b
         for name in ["hip","vertical","back_vertical","top","bottom","radius"]:
             value=g.get(name)
             if isinstance(value,(float,int)) and math.isfinite(value) and 0<=value<=1:job["guides"][name]=value;changed=True
-        if job.get("camera_mode") == "front":
-            for guide, _, _ in SWAY_CIRCLE_POINTS.values():
-                center_key = f"{guide}_center"
-                radius_key = f"{guide}_radius"
-                if valid_point(g.get(center_key)):
-                    job["guides"][center_key] = g[center_key]
-                    changed = True
-                radius = g.get(radius_key)
-                if isinstance(radius, (int, float)) and .01 <= radius <= .25:
-                    job["guides"][radius_key] = radius
-                    changed = True
+        # 骨盤中心の円は正面・後方どちらでも使うため、撮影方向に関係なく位置と大きさを保存する。
+        for guide, _, _ in SWAY_CIRCLE_POINTS.values():
+            center_key = f"{guide}_center"
+            radius_key = f"{guide}_radius"
+            if valid_point(g.get(center_key)):
+                job["guides"][center_key] = g[center_key]
+                changed = True
+            radius = g.get(radius_key)
+            if isinstance(radius, (int, float)) and math.isfinite(radius) and .01 <= radius <= .25:
+                job["guides"][radius_key] = radius
+                changed = True
         if valid_point(g.get("head")):job["guides"]["head"]=g["head"];changed=True
         if isinstance(g.get("shaft"),list) and len(g["shaft"])==2 and all(valid_point(p) for p in g["shaft"]):job["guides"]["shaft"]=g["shaft"];changed=True
         if isinstance(g.get("ankles"),list) and len(g["ankles"])==2 and all(isinstance(v,(float,int)) and math.isfinite(v) and 0<=v<=1 for v in g["ankles"]):job["guides"]["ankles"]=g["ankles"];changed=True
