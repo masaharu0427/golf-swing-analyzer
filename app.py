@@ -79,7 +79,7 @@ WORKSPACE_SETTINGS = {
     "snapshot_positions", "upload_method",
     "back_vertical_dash_initialized", "swing_handedness",
 }
-UPLOAD_METHODS = ["縮小して送信", "通常（PCなど）", "Android向け（分割送信）"]
+UPLOAD_METHODS = ["通常（PCなど）", "Android向け（分割送信）", "縮小して送信"]
 
 
 def workspace_file(workspace_id: str) -> Path:
